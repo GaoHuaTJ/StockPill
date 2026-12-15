@@ -97,18 +97,18 @@ public struct CompactTickerView: View {
                 .frame(width: appState.notchWidth)
 
             // 右翼
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Spacer(minLength: 0)
                 if let quote {
-                    rightPriceBlock(item: item, quote: quote, changePct: changePct, priceColor: priceColor)
+                    rightPriceBlock(item: item, quote: quote, changePct: changePct, priceColor: priceColor, compactWing: true)
                 } else {
                     Text("--")
                         .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(secondaryTextColor)
                 }
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
+            .padding(.leading, 1)
+            .padding(.trailing, 8)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .animation(.easeInOut(duration: 0.2), value: quote?.displayPrice)
@@ -144,22 +144,34 @@ public struct CompactTickerView: View {
     }
 
     @ViewBuilder
-    private func rightPriceBlock(item: WatchlistItem, quote: StockQuote, changePct: Double, priceColor: Color) -> some View {
-        Text(formatPrice(quote.displayPrice))
-            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-            .foregroundStyle(primaryTextColor)
-            .contentTransition(.numericText())
-            .lineLimit(1)
+    private func rightPriceBlock(
+        item: WatchlistItem,
+        quote: StockQuote,
+        changePct: Double,
+        priceColor: Color,
+        compactWing: Bool = false
+    ) -> some View {
+        HStack(spacing: compactWing ? 3 : 5) {
+            Text(formatPrice(quote.displayPrice))
+                .font(.system(size: compactWing ? 11 : 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(primaryTextColor)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .allowsTightening(true)
 
-        Text(formatPercent(changePct))
-            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-            .foregroundStyle(priceColor)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(priceColor.opacity(isDarkSurface ? 0.16 : 0.12))
-            .clipShape(Capsule())
-            .contentTransition(.numericText())
-            .lineLimit(1)
+            Text(formatPercent(changePct))
+                .font(.system(size: compactWing ? 10 : 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(priceColor)
+                .padding(.horizontal, compactWing ? 3.5 : 5)
+                .padding(.vertical, 1.5)
+                .background(priceColor.opacity(isDarkSurface ? 0.16 : 0.12))
+                .clipShape(Capsule())
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .allowsTightening(true)
+        }
     }
 
     private var primaryTextColor: Color {

@@ -59,12 +59,7 @@ public struct PillContainerView: View {
                             .transition(.opacity)
                     }
 
-                    // 2. 灵动岛顶部左右内凹融合圆角（Inverse Corners）
-                    if isIsland {
-                        islandTopEars(contentWidth: contentRectSize.width)
-                    }
-
-                    // 3. 主体胶囊 / 灵动岛内容
+                    // 2. 主体胶囊 / 灵动岛内容
                     ZStack {
                         backgroundSurface(cornerRadius: activeCornerRadius, isIsland: isIsland)
 
@@ -145,23 +140,6 @@ public struct PillContainerView: View {
         .onChange(of: appState.tickToken) { _, _ in
             triggerTickGlow()
         }
-    }
-
-    // MARK: - 灵动岛顶部内凹融合圆角（Inverse Corners）
-    private func islandTopEars(contentWidth: CGFloat) -> some View {
-        let earSize: CGFloat = 8
-        return HStack(spacing: 0) {
-            NotchEarShape(isLeft: true)
-                .fill(Color.black)
-                .frame(width: earSize, height: earSize)
-            Spacer()
-                .frame(width: contentWidth)
-            NotchEarShape(isLeft: false)
-                .fill(Color.black)
-                .frame(width: earSize, height: earSize)
-        }
-        .frame(width: contentWidth + earSize * 2, height: earSize, alignment: .top)
-        .allowsHitTesting(false)
     }
 
     // MARK: - 桌面态液态玻璃内部高光与顶部 1px 描边
@@ -411,33 +389,6 @@ public struct PillContainerView: View {
                 tickGlowOpacity = 0
             }
         }
-    }
-}
-
-/// 灵动岛顶部外侧反向内凹圆角形状
-private struct NotchEarShape: Shape {
-    let isLeft: Bool
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        if isLeft {
-            path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.maxX, y: rect.maxY),
-                control: CGPoint(x: rect.maxX, y: rect.minY)
-            )
-            path.closeSubpath()
-        } else {
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-            path.addQuadCurve(
-                to: CGPoint(x: rect.minX, y: rect.maxY),
-                control: CGPoint(x: rect.minX, y: rect.minY)
-            )
-            path.closeSubpath()
-        }
-        return path
     }
 }
 
