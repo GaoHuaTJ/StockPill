@@ -122,12 +122,30 @@ public enum MarketHours {
 
 /// 多源行情调度服务
 public actor QuoteService {
-    private let eastMoney = EastMoneyProvider()
-    private let tencent = TencentProvider()
-    private let yahoo = YahooProvider()
-    private let longbridge = LongbridgeProvider()
+    private let eastMoney: EastMoneyProvider
+    private let tencent: TencentProvider
+    private let yahoo: YahooProvider
+    private let longbridge: LongbridgeProvider
 
-    public init() {}
+    public init() {
+        let session = Self.makeEphemeralSession()
+        self.eastMoney = EastMoneyProvider(session: session)
+        self.tencent = TencentProvider(session: session)
+        self.yahoo = YahooProvider(session: session)
+        self.longbridge = LongbridgeProvider(session: session)
+    }
+
+    /// 零缓存瞬态 URLSession，避免高频轮询在内存和磁盘堆积 URLCache
+    private static func makeEphemeralSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 4
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 10
+        return URLSession(configuration: config)
+    }
 
     /// 拉取全部自选股最新行情（自动按市场分流与主备兜底）
     public func fetchAllQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {

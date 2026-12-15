@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import ServiceManagement
 import SwiftUI
 
@@ -86,6 +87,11 @@ public final class AppState {
     private let quoteService = QuoteService()
     private var pollingTask: Task<Void, Never>?
     private var rotationTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var isServicesStarted: Bool = false
+    private var isSystemSleeping: Bool = false
+    private var isNetworkAvailable: Bool = true
+    private var consecutiveFailures: Int = 0
 
     private enum Keys {
         static let watchlist = "StockPill.watchlist"
@@ -177,13 +183,67 @@ public final class AppState {
         return quotes[item.symbol]
     }
 
-    // MARK: - 生命周期控制
+    // MARK: - 生命周期控制（支持休眠/息屏/隐藏自动暂停与断网静默恢复）
     public func startServices() {
-        startPolling()
-        startRotation()
+        isServicesStarted = true
+        startNetworkMonitor()
+        syncServiceTasks()
     }
 
     public func stopServices() {
+        isServicesStarted = false
+        stopTimers()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+    }
+
+    public func setSystemSleeping(_ sleeping: Bool) {
+        guard isSystemSleeping != sleeping else { return }
+        isSystemSleeping = sleeping
+        if !sleeping {
+            consecutiveFailures = 0
+        }
+        syncServiceTasks()
+    }
+
+    private func startNetworkMonitor() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = (path.status == .satisfied)
+            Task { @MainActor [weak self] in
+                guard let self, self.isNetworkAvailable != online else { return }
+                self.isNetworkAvailable = online
+                if online {
+                    self.consecutiveFailures = 0
+                }
+                self.syncServiceTasks()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func syncServiceTasks() {
+        let shouldRun = isServicesStarted && isVisible && !isSystemSleeping
+        if !shouldRun {
+            stopTimers()
+            return
+        }
+        if rotationTask == nil {
+            startRotation()
+        }
+        if isNetworkAvailable {
+            if pollingTask == nil {
+                startPolling()
+            }
+        } else {
+            pollingTask?.cancel()
+            pollingTask = nil
+        }
+    }
+
+    private func stopTimers() {
         pollingTask?.cancel()
         pollingTask = nil
         rotationTask?.cancel()
@@ -196,10 +256,18 @@ public final class AppState {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refreshNow()
-                let interval = MarketHours.effectiveInterval(
+                let base = MarketHours.effectiveInterval(
                     baseInterval: self.refreshInterval,
                     items: self.watchlist
                 )
+                // 弱网连续失败时采用指数退避（上限 30 秒，非交易时段仍保持 60 秒）
+                let interval: TimeInterval
+                if self.consecutiveFailures > 0 && base < 30 {
+                    let backoff = base * pow(2.0, Double(min(self.consecutiveFailures, 4)))
+                    interval = min(30.0, backoff)
+                } else {
+                    interval = base
+                }
                 try? await Task.sleep(for: .seconds(interval))
             }
         }
@@ -220,12 +288,19 @@ public final class AppState {
     }
 
     public func refreshNow() async {
+        guard isNetworkAvailable else { return }
         let targets = visibleWatchlist
         guard !targets.isEmpty else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
         let latest = await quoteService.fetchAllQuotes(for: targets)
+        if latest.isEmpty {
+            consecutiveFailures += 1
+            return
+        }
+        consecutiveFailures = 0
+
         var hasTick = false
 
         for (symbol, newQuote) in latest {
@@ -326,6 +401,10 @@ public final class AppState {
     public func setVisibility(_ visible: Bool) {
         isVisible = visible
         onVisibilityChanged?(visible)
+        if visible {
+            consecutiveFailures = 0
+        }
+        syncServiceTasks()
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {

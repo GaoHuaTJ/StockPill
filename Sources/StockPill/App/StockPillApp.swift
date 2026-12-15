@@ -8,8 +8,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appState: AppState!
     private var panelController: FloatingPanelController!
     private var statusItem: NSStatusItem?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     static func main() {
+        // 单实例防重复启动
+        if let bundleId = Bundle.main.bundleIdentifier {
+            let currentPid = ProcessInfo.processInfo.processIdentifier
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .filter { $0.processIdentifier != currentPid }
+            if !others.isEmpty {
+                exit(0)
+            }
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -21,12 +32,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState = AppState()
         panelController = FloatingPanelController(appState: appState)
         setupMenuBarItem()
+        observeSystemSleepAndWake()
         panelController.show()
         appState.startServices()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            wsCenter.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
         appState?.stopServices()
+    }
+
+    private func observeSystemSleepAndWake() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let sleepNames: [NSNotification.Name] = [
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification
+        ]
+        let wakeNames: [NSNotification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification
+        ]
+
+        for name in sleepNames {
+            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.appState.setSystemSleeping(true)
+                }
+            }
+            workspaceObservers.append(obs)
+        }
+        for name in wakeNames {
+            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.appState.setSystemSleeping(false)
+                }
+            }
+            workspaceObservers.append(obs)
+        }
     }
 
     private func setupMenuBarItem() {

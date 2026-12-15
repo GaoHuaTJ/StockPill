@@ -19,6 +19,8 @@ public final class FloatingPanelController {
     private let snapManager = DockSnapManager()
     private let panel: StockPillPanel
     private var settingsWindow: NSWindow?
+    private var settingsWindowDelegate: SettingsWindowCloseDelegate?
+    private var screenObserver: NSObjectProtocol?
     private var dragStartScreenPoint: NSPoint?
     private var dragStartPanelOrigin: NSPoint?
     private var outsideClickMonitor: Any?
@@ -52,6 +54,38 @@ public final class FloatingPanelController {
         configurePanel()
         bindCallbacks()
         installRootView()
+        observeScreenChanges()
+    }
+
+    private func observeScreenChanges() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reconcileScreenBounds()
+            }
+        }
+    }
+
+    /// 显示器插拔或分辨率切换时自动归位，防止窗口落到不可见坐标外
+    private func reconcileScreenBounds() {
+        guard let fallbackScreen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let matchedScreen = NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? fallbackScreen
+        syncNotchInfo(for: matchedScreen)
+
+        if appState.displayMode == .dynamicIsland {
+            let contentSize = targetContentSize(isIsland: true, expanded: appState.isExpanded, screen: matchedScreen)
+            let frame = snapManager.dynamicIslandFrame(contentSize: contentSize, on: matchedScreen)
+            panel.setFrame(frame, display: true)
+        } else {
+            let contentSize = targetContentSize(isIsland: false, expanded: appState.isExpanded, screen: matchedScreen)
+            let panelSize = Self.panelSize(forContentSize: contentSize, isIsland: false)
+            let safeOrigin = snapManager.clampedOrigin(panel.frame.origin, size: panelSize, on: matchedScreen)
+            panel.setFrame(NSRect(origin: safeOrigin, size: panelSize), display: true)
+            snapManager.saveFloatingOrigin(safeOrigin)
+        }
     }
 
     private static func panelSize(forContentSize contentSize: CGSize, isIsland: Bool) -> CGSize {
@@ -327,8 +361,32 @@ public final class FloatingPanelController {
         window.center()
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: SettingsView(appState: appState))
+
+        // 关闭窗口时释放强引用，立即回收 SwiftUI Form 视图树与显存
+        let delegate = SettingsWindowCloseDelegate { [weak self] in
+            self?.settingsWindow?.contentView = nil
+            self?.settingsWindow = nil
+            self?.settingsWindowDelegate = nil
+        }
+        window.delegate = delegate
+        self.settingsWindowDelegate = delegate
+        self.settingsWindow = window
+
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        self.settingsWindow = window
+    }
+}
+
+private final class SettingsWindowCloseDelegate: NSObject, NSWindowDelegate {
+    private let onClose: @MainActor () -> Void
+
+    init(onClose: @escaping @MainActor () -> Void) {
+        self.onClose = onClose
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        Task { @MainActor in
+            onClose()
+        }
     }
 }
