@@ -1,0 +1,405 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 展开态完整自选股列表、模糊搜索添加与拖拽排序视图
+public struct ExpandedWatchlistView: View {
+    @Bindable var appState: AppState
+    let isDarkSurface: Bool
+    let onCollapse: () -> Void
+
+    @State private var searchText: String = ""
+    @State private var searchResults: [StockSearchResult] = []
+    @State private var isSearching: Bool = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var draggingSymbol: String?
+    @State private var hoveredSymbol: String?
+
+    public init(appState: AppState, isDarkSurface: Bool, onCollapse: @escaping () -> Void) {
+        self.appState = appState
+        self.isDarkSurface = isDarkSurface
+        self.onCollapse = onCollapse
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if appState.displayMode == .dynamicIsland && appState.notchHeight > 0 {
+                // 为 MacBook 物理刘海预留顶部避让空间
+                Spacer()
+                    .frame(height: appState.notchHeight)
+            }
+            headerBar
+            Divider().opacity(isDarkSurface ? 0.16 : 0.25)
+            searchBar
+            Divider().opacity(isDarkSurface ? 0.12 : 0.2)
+
+            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchResultList
+            } else {
+                watchlistScrollView
+            }
+
+            footerBar
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - 顶部标题与快捷控制栏
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Text("StockPill")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(primaryTextColor)
+
+            if appState.isRefreshing {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.75)
+            }
+
+            Spacer()
+
+            Button {
+                appState.toggleDisplayMode()
+            } label: {
+                Image(systemName: appState.displayMode == .dynamicIsland ? "macwindow.on.rectangle" : "dock.rectangle")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryTextColor)
+            }
+            .buttonStyle(.plain)
+            .help(appState.displayMode == .dynamicIsland ? "切换为桌面胶囊" : "吸附为顶部灵动岛")
+
+            Button {
+                Task { await appState.refreshNow() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryTextColor)
+            }
+            .buttonStyle(.plain)
+            .help("立即刷新行情")
+
+            Button {
+                appState.onOpenSettings?()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryTextColor)
+            }
+            .buttonStyle(.plain)
+            .help("偏好设置")
+
+            Button {
+                onCollapse()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(secondaryTextColor)
+            }
+            .buttonStyle(.plain)
+            .help("收起")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    // MARK: - 模糊搜索框
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(secondaryTextColor)
+
+            TextField("搜索代码 / 中文名 / 拼音添加...", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(primaryTextColor)
+                .onChange(of: searchText) { _, newValue in
+                    triggerSearch(query: newValue)
+                }
+                .onSubmit {
+                    if let firstAvailable = searchResults.first(where: { res in
+                        !appState.watchlist.contains(where: { $0.symbol == res.symbol })
+                    }) {
+                        appState.addItem(firstAvailable)
+                        searchText = ""
+                        searchResults = []
+                    }
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                    searchResults = []
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryTextColor)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(isDarkSurface ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+    }
+
+    // MARK: - 搜索结果列表
+    private var searchResultList: some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                if isSearching && searchResults.isEmpty {
+                    Text("正在搜索...")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryTextColor)
+                        .padding(.top, 24)
+                } else if searchResults.isEmpty {
+                    Text("未找到匹配标的")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryTextColor)
+                        .padding(.top, 24)
+                } else {
+                    ForEach(searchResults) { result in
+                        let alreadyAdded = appState.watchlist.contains { $0.symbol == result.symbol }
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(result.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(primaryTextColor)
+                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(result.symbol)
+                                        .font(.system(size: 10).monospacedDigit())
+                                        .foregroundStyle(secondaryTextColor)
+                                    Text(result.market.rawValue)
+                                        .font(.system(size: 9))
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 0.5)
+                                        .background(isDarkSurface ? Color.white.opacity(0.1) : Color.black.opacity(0.08))
+                                        .foregroundStyle(secondaryTextColor)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                }
+                            }
+
+                            Spacer()
+
+                            Button {
+                                appState.addItem(result)
+                                searchText = ""
+                                searchResults = []
+                            } label: {
+                                Image(systemName: alreadyAdded ? "checkmark.circle.fill" : "plus.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(alreadyAdded ? Color.green : Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(alreadyAdded)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(isDarkSurface ? Color.white.opacity(0.04) : Color.black.opacity(0.03))
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除）
+    private var watchlistScrollView: some View {
+        ScrollView {
+            LazyVStack(spacing: 2) {
+                ForEach(appState.visibleWatchlist) { item in
+                    watchlistRow(item)
+                        .onDrag {
+                            draggingSymbol = item.symbol
+                            return NSItemProvider(object: item.symbol as NSString)
+                        }
+                        .onDrop(
+                            of: [.text],
+                            delegate: WatchlistDropDelegate(
+                                targetSymbol: item.symbol,
+                                draggingSymbol: $draggingSymbol,
+                                appState: appState
+                            )
+                        )
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func watchlistRow(_ item: WatchlistItem) -> some View {
+        let quote = appState.quotes[item.symbol]
+        let isPinned = appState.pinnedSymbol == item.symbol
+        let isHovered = hoveredSymbol == item.symbol
+        let changePct = quote?.displayChangePercent ?? 0
+        let changeVal = quote?.displayChange ?? 0
+        let quoteColor = quote != nil ? appState.color(for: changePct) : secondaryTextColor
+
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 4) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.orange)
+                    }
+                    Text(quote?.name ?? item.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(primaryTextColor)
+                        .lineLimit(1)
+
+                    if let quote, quote.session == .preMarket || quote.session == .postMarket || quote.session == .overnight {
+                        let badgeColor: Color = (quote.session == .overnight) ? .indigo : .orange
+                        Text(quote.session.rawValue)
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 0.5)
+                            .background(badgeColor.opacity(0.24))
+                            .foregroundStyle(badgeColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
+                }
+
+                Text(item.symbol)
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(secondaryTextColor)
+            }
+
+            Spacer()
+
+            if let quote {
+                VStack(alignment: .trailing, spacing: 1.5) {
+                    Text(String(format: "%.2f", quote.displayPrice))
+                        .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(primaryTextColor)
+                        .contentTransition(.numericText())
+
+                    HStack(spacing: 4) {
+                        Text(formatSigned(changeVal))
+                        Text(formatPercent(changePct))
+                    }
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(quoteColor)
+                    .contentTransition(.numericText())
+                }
+            } else {
+                Text("--")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(secondaryTextColor)
+            }
+
+            if isHovered {
+                Button {
+                    appState.removeItem(item)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryTextColor)
+                }
+                .buttonStyle(.plain)
+                .help("移除自选")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(isPinned
+                      ? Color.orange.opacity(isDarkSurface ? 0.14 : 0.10)
+                      : (isHovered ? (isDarkSurface ? Color.white.opacity(0.07) : Color.black.opacity(0.05)) : .clear))
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            hoveredSymbol = hovering ? item.symbol : (hoveredSymbol == item.symbol ? nil : hoveredSymbol)
+        }
+        .onTapGesture {
+            appState.togglePin(item.symbol)
+        }
+    }
+
+    // MARK: - 底部状态栏
+    private var footerBar: some View {
+        HStack {
+            Text(appState.filterByTradingSession ? MarketHours.activeMarketLabel() : "显示全部自选股")
+                .font(.system(size: 9.5))
+                .foregroundStyle(secondaryTextColor)
+            Spacer()
+            if let updated = appState.lastUpdatedAt {
+                Text("更新 \(updated, format: .dateTime.hour().minute().second())")
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(secondaryTextColor)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(isDarkSurface ? Color.white.opacity(0.03) : Color.black.opacity(0.02))
+    }
+
+    private func triggerSearch(query: String) {
+        searchTask?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchResults = []
+            isSearching = false
+            return
+        }
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let results = await appState.searchStocks(query: trimmed)
+            guard !Task.isCancelled else { return }
+            searchResults = results
+            isSearching = false
+        }
+    }
+
+    private var primaryTextColor: Color {
+        isDarkSurface ? .white : .primary
+    }
+
+    private var secondaryTextColor: Color {
+        isDarkSurface ? Color.white.opacity(0.55) : .secondary
+    }
+
+    private func formatSigned(_ val: Double) -> String {
+        let sign = val > 0 ? "+" : ""
+        return "\(sign)\(String(format: "%.2f", val))"
+    }
+
+    private func formatPercent(_ pct: Double) -> String {
+        let sign = pct > 0 ? "+" : ""
+        return "\(sign)\(String(format: "%.2f", pct))%"
+    }
+}
+
+private struct WatchlistDropDelegate: DropDelegate {
+    let targetSymbol: String
+    @Binding var draggingSymbol: String?
+    let appState: AppState
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingSymbol, draggingSymbol != targetSymbol else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            appState.moveItem(from: draggingSymbol, to: targetSymbol)
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingSymbol = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+}
