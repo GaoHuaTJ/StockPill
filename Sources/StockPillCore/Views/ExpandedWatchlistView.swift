@@ -45,7 +45,7 @@ public struct ExpandedWatchlistView: View {
 
     // MARK: - 顶部标题与快捷控制栏
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text("StockPill")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(primaryTextColor)
@@ -56,7 +56,14 @@ public struct ExpandedWatchlistView: View {
                     .scaleEffect(0.75)
             }
 
-            Spacer()
+            // 中间空白区域支持单击/双击直接收起列表
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onCollapse()
+                }
+                .help("点击此处收起列表")
 
             Button {
                 appState.toggleDisplayMode()
@@ -64,6 +71,8 @@ public struct ExpandedWatchlistView: View {
                 Image(systemName: appState.displayMode == .dynamicIsland ? "macwindow.on.rectangle" : "dock.rectangle")
                     .font(.system(size: 11.5))
                     .foregroundStyle(secondaryTextColor)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(appState.displayMode == .dynamicIsland ? "切换为桌面胶囊" : "吸附为顶部灵动岛")
@@ -74,6 +83,8 @@ public struct ExpandedWatchlistView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11.5))
                     .foregroundStyle(secondaryTextColor)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("立即刷新行情")
@@ -84,6 +95,8 @@ public struct ExpandedWatchlistView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 11.5))
                     .foregroundStyle(secondaryTextColor)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("偏好设置")
@@ -92,14 +105,16 @@ public struct ExpandedWatchlistView: View {
                 onCollapse()
             } label: {
                 Image(systemName: "chevron.up")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(secondaryTextColor)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("收起")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
     }
 
     // MARK: - 模糊搜索框
