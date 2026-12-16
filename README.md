@@ -9,6 +9,12 @@
 
 ---
 
+## 产品功能演示视频
+
+https://github.com/GaoHuaTJ/StockPill/releases/download/v1.0-media/stockpill-intro.mp4
+
+---
+
 ## 效果演示
 
 <p align="center">
