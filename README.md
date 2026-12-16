@@ -92,19 +92,28 @@ StockPill/
 ├── Tests/
 │   └── StockPillSelfTest/
 │       └── main.swift                       # 核心解析、分时过滤与夜盘逻辑自测套件
+├── Resources/
+│   └── AppIcon.icns                         # macOS 原生应用图标
 └── Scripts/
-    └── build_app.sh                         # 编译并打包生成 build/StockPill.app
+    └── build_app.sh                         # 编译并打包生成 StockPill.app 与 StockPill.dmg
 ```
 
 ---
 
-## 构建与运行
+## 下载与安装
+
+### 直接安装（推荐）
+前往 [GitHub Releases](https://github.com/GaoHuaTJ/StockPill/releases) 下载最新的 `StockPill.dmg`，双击打开后将 `StockPill.app` 拖入「应用程序（Applications）」即可。
+
+> 注：因应用采用本地签名，首次打开如遇 macOS 提示“无法验证开发者”，可在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+
+### 从源码构建
 
 ```bash
 # 运行核心单元测试
 swift run --disable-sandbox StockPillSelfTest
 
-# 编译 Release 版本并打包为独立应用
+# 编译 Release 版本并打包为 StockPill.app 与 StockPill.dmg
 ./Scripts/build_app.sh
 
 # 启动应用
