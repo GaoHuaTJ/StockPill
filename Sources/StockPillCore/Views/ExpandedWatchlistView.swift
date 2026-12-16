@@ -341,16 +341,13 @@ public struct ExpandedWatchlistView: View {
         .background(
             ZStack {
                 if isGlowActive {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(
-                            AngularGradient(
-                                colors: Self.googleGeminiColors,
-                                center: focusUnit
-                            ),
-                            lineWidth: isHovered ? 2.8 : 2.0
-                        )
-                        .blur(radius: 4)
-                        .opacity(isHovered ? 0.55 : 0.35)
+                    GoogleFlowGlowView(
+                        colors: Self.googleGeminiColors,
+                        focusUnit: focusUnit,
+                        isHovered: isHovered,
+                        isPinned: isPinned,
+                        isAuraOnly: true
+                    )
                 }
 
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -362,14 +359,13 @@ public struct ExpandedWatchlistView: View {
         .overlay(
             Group {
                 if isGlowActive {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            AngularGradient(
-                                colors: Self.googleGeminiColors,
-                                center: focusUnit
-                            ),
-                            lineWidth: isPinned ? 1.35 : 1.15
-                        )
+                    GoogleFlowGlowView(
+                        colors: Self.googleGeminiColors,
+                        focusUnit: focusUnit,
+                        isHovered: isHovered,
+                        isPinned: isPinned,
+                        isAuraOnly: false
+                    )
                 }
             }
         )
@@ -506,5 +502,48 @@ private struct WatchlistDropDelegate: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         DropProposal(operation: .move)
+    }
+}
+
+/// 仅对当前悬停/选定行生效的 Google 四色流光视图（避免整表重绘，保持交互丝滑）
+private struct GoogleFlowGlowView: View {
+    let colors: [Color]
+    let focusUnit: UnitPoint
+    let isHovered: Bool
+    let isPinned: Bool
+    let isAuraOnly: Bool
+
+    @State private var startDate: Date = .now
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+            let elapsed = timeline.date.timeIntervalSince(startDate)
+            let angle = Angle.degrees(elapsed * 72.0)
+
+            if isAuraOnly {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(
+                        AngularGradient(
+                            colors: colors,
+                            center: focusUnit,
+                            angle: angle
+                        ),
+                        lineWidth: isHovered ? 2.8 : 2.0
+                    )
+                    .blur(radius: 4)
+                    .opacity(isHovered ? 0.58 : 0.36)
+            } else {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        AngularGradient(
+                            colors: colors,
+                            center: focusUnit,
+                            angle: angle
+                        ),
+                        lineWidth: isPinned ? 1.4 : 1.2
+                    )
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
