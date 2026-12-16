@@ -13,14 +13,14 @@ public struct ExpandedWatchlistView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var draggingSymbol: String?
     @State private var hoveredSymbol: String?
-    @State private var glowStartAt: Date = .now
+    @State private var rowHoverX: CGFloat = 0.5
 
-    /// Gemini 经典渐变配色（蓝 → 紫 → 青 → 粉红 → 蓝）
-    private static let geminiColors: [Color] = [
-        Color(red: 0.26, green: 0.52, blue: 0.96), // Gemini Blue
-        Color(red: 0.48, green: 0.38, blue: 1.00), // Indigo/Violet
-        Color(red: 0.14, green: 0.76, blue: 0.88), // Cyan
-        Color(red: 0.85, green: 0.40, blue: 0.44), // Magenta/Coral
+    /// Google Gemini 经典四色（蓝 · 绿 · 黄 · 红）
+    private static let googleGeminiColors: [Color] = [
+        Color(red: 0.26, green: 0.52, blue: 0.96), // Google Blue  #4285F4
+        Color(red: 0.20, green: 0.66, blue: 0.33), // Google Green #34A853
+        Color(red: 0.98, green: 0.74, blue: 0.02), // Google Yellow #FBBC05
+        Color(red: 0.92, green: 0.26, blue: 0.21), // Google Red   #EA4335
         Color(red: 0.26, green: 0.52, blue: 0.96)  // Loop Blue
     ]
 
@@ -236,38 +236,32 @@ public struct ExpandedWatchlistView: View {
         }
     }
 
-    // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除与 Gemini 流光）
+    // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除与 Google 四色流光）
     private var watchlistScrollView: some View {
-        let hasActiveGlow = (hoveredSymbol != nil || appState.pinnedSymbol != nil)
-        return TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !hasActiveGlow)) { timeline in
-            let elapsed = hasActiveGlow ? timeline.date.timeIntervalSince(glowStartAt) : 0
-            let spinAngle = Angle.degrees(elapsed * 48.0)
-
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(appState.visibleWatchlist) { item in
-                        watchlistRow(item, spinAngle: spinAngle)
-                            .onDrag {
-                                draggingSymbol = item.symbol
-                                return NSItemProvider(object: item.symbol as NSString)
-                            }
-                            .onDrop(
-                                of: [.text],
-                                delegate: WatchlistDropDelegate(
-                                    targetSymbol: item.symbol,
-                                    draggingSymbol: $draggingSymbol,
-                                    appState: appState
-                                )
+        ScrollView {
+            LazyVStack(spacing: 4) {
+                ForEach(appState.visibleWatchlist) { item in
+                    watchlistRow(item)
+                        .onDrag {
+                            draggingSymbol = item.symbol
+                            return NSItemProvider(object: item.symbol as NSString)
+                        }
+                        .onDrop(
+                            of: [.text],
+                            delegate: WatchlistDropDelegate(
+                                targetSymbol: item.symbol,
+                                draggingSymbol: $draggingSymbol,
+                                appState: appState
                             )
-                    }
+                        )
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
     }
 
-    private func watchlistRow(_ item: WatchlistItem, spinAngle: Angle) -> some View {
+    private func watchlistRow(_ item: WatchlistItem) -> some View {
         let quote = appState.quotes[item.symbol]
         let isPinned = appState.pinnedSymbol == item.symbol
         let isHovered = hoveredSymbol == item.symbol
@@ -275,6 +269,7 @@ public struct ExpandedWatchlistView: View {
         let changePct = quote?.displayChangePercent ?? 0
         let changeVal = quote?.displayChange ?? 0
         let quoteColor = quote != nil ? appState.color(for: changePct) : secondaryTextColor
+        let focusUnit = UnitPoint(x: isHovered ? rowHoverX : 0.5, y: 0.5)
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1.5) {
@@ -349,14 +344,13 @@ public struct ExpandedWatchlistView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(
                             AngularGradient(
-                                colors: Self.geminiColors,
-                                center: .center,
-                                angle: spinAngle
+                                colors: Self.googleGeminiColors,
+                                center: focusUnit
                             ),
-                            lineWidth: isHovered ? 2.5 : 1.8
+                            lineWidth: isHovered ? 2.8 : 2.0
                         )
-                        .blur(radius: 3.5)
-                        .opacity(isHovered ? 0.52 : 0.32)
+                        .blur(radius: 4)
+                        .opacity(isHovered ? 0.55 : 0.35)
                 }
 
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -371,21 +365,30 @@ public struct ExpandedWatchlistView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
                             AngularGradient(
-                                colors: Self.geminiColors,
-                                center: .center,
-                                angle: spinAngle
+                                colors: Self.googleGeminiColors,
+                                center: focusUnit
                             ),
-                            lineWidth: isPinned ? 1.35 : 1.05
+                            lineWidth: isPinned ? 1.35 : 1.15
                         )
                 }
             }
         )
+        .scaleEffect(isHovered ? 1.008 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: isHovered)
+        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isPinned)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering && hoveredSymbol == nil {
-                glowStartAt = Date()
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                rowHoverX = max(0.08, min(0.92, location.x / 320.0))
+                if hoveredSymbol != item.symbol {
+                    hoveredSymbol = item.symbol
+                }
+            case .ended:
+                if hoveredSymbol == item.symbol {
+                    hoveredSymbol = nil
+                }
             }
-            hoveredSymbol = hovering ? item.symbol : (hoveredSymbol == item.symbol ? nil : hoveredSymbol)
         }
         .onTapGesture {
             appState.togglePin(item.symbol)

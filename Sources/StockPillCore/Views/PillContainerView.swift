@@ -124,9 +124,11 @@ public struct PillContainerView: View {
                     .gesture(
                         DragGesture(minimumDistance: 5)
                             .onChanged { value in
+                                guard !appState.isExpanded else { return }
                                 onDragChanged(value.translation)
                             }
                             .onEnded { _ in
+                                guard !appState.isExpanded else { return }
                                 onDragEnded()
                             }
                     )
