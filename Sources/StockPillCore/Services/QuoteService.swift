@@ -21,6 +21,25 @@ public enum MarketHours {
         return .closed
     }
 
+    /// 判断港股当前交易状态（Asia/Hong_Kong，周一至周五 09:30-12:00、13:00-16:00）
+    public static func hkSession(at date: Date = Date()) -> MarketSession {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+
+        let weekday = calendar.component(.weekday, from: date)
+        guard (2...6).contains(weekday) else { return .closed }
+
+        let hour = calendar.component(.hour, from: date)
+        let minute = calendar.component(.minute, from: date)
+        let minutes = hour * 60 + minute
+
+        if (minutes >= 9 * 60 + 30 && minutes <= 12 * 60) ||
+           (minutes >= 13 * 60 && minutes <= 16 * 60) {
+            return .regular
+        }
+        return .closed
+    }
+
     /// 判断美股当前交易状态（America/New_York，含夜盘 20:00-03:50、盘前 04:00-09:30、盘中 09:30-16:00、盘后 16:00-20:00）
     public static func usSession(at date: Date = Date()) -> MarketSession {
         var calendar = Calendar(identifier: .gregorian)
@@ -59,9 +78,13 @@ public enum MarketHours {
     /// 当前是否有任意关注市场处于活跃交易时段
     public static func isAnyMarketActive(for items: [WatchlistItem], at date: Date = Date()) -> Bool {
         let hasAShare = items.contains { $0.isAShareMarket }
+        let hasHK = items.contains { $0.isHKMarket }
         let hasUS = items.contains { $0.isUSMarket }
 
         if hasAShare && aShareSession(at: date) != .closed {
+            return true
+        }
+        if hasHK && hkSession(at: date) != .closed {
             return true
         }
         if hasUS && usSession(at: date) != .closed {
@@ -70,45 +93,39 @@ public enum MarketHours {
         return false
     }
 
-    /// 按当前交易时段过滤展示标的：
-    /// - A 股盘中 + 美股夜盘同时活跃 -> 同时显示 A 股与美股
-    /// - 仅 A 股交易时段 -> 仅返回 A 股（含 A 股指数）
-    /// - 仅美股交易时段（含夜盘、盘前、盘中、盘后） -> 仅返回美股
-    /// - 两市均休市或目标市场为空 -> 返回全部自选股
+    /// 按当前交易时段过滤展示标的（多市场并行活跃时自动合并展示，休市时返回全部）
     public static func filteredWatchlist(from items: [WatchlistItem], at date: Date = Date()) -> [WatchlistItem] {
         let aActive = aShareSession(at: date) != .closed
+        let hkActive = hkSession(at: date) != .closed
         let uActive = usSession(at: date) != .closed
 
-        if aActive && uActive {
-            return items
+        let activeItems = items.filter { item in
+            (item.isAShareMarket && aActive) ||
+            (item.isHKMarket && hkActive) ||
+            (item.isUSMarket && uActive)
         }
-        if aActive && !uActive {
-            let filtered = items.filter { $0.isAShareMarket }
-            return filtered.isEmpty ? items : filtered
-        }
-        if uActive && !aActive {
-            let filtered = items.filter { $0.isUSMarket }
-            return filtered.isEmpty ? items : filtered
-        }
-        return items
+        return activeItems.isEmpty ? items : activeItems
     }
 
     /// 当前活跃市场时段描述（用于 UI 状态提示）
     public static func activeMarketLabel(at date: Date = Date()) -> String {
         let aActive = aShareSession(at: date) != .closed
+        let hkActive = hkSession(at: date) != .closed
         let uSession = usSession(at: date)
         let uActive = uSession != .closed
 
-        if aActive && uActive {
-            return "A股盘中 + 美股\(uSession.rawValue)"
+        var parts: [String] = []
+        if aActive { parts.append("A股") }
+        if hkActive { parts.append("港股") }
+        if uActive { parts.append("美股\(uSession.rawValue)") }
+
+        if parts.isEmpty {
+            return "休市时段 · 显示全部"
         }
-        if aActive && !uActive {
-            return "A股时段 · 仅显示A股"
+        if parts.count == 1 {
+            return "\(parts[0]) · 仅显示\(parts[0].hasPrefix("美股") ? "美股" : parts[0])"
         }
-        if uActive && !aActive {
-            return "美股\(uSession.rawValue) · 仅显示美股"
-        }
-        return "休市时段 · 显示全部"
+        return parts.joined(separator: " + ")
     }
 
     /// 计算有效刷新间隔：交易时段采用用户设定间隔，非交易时段自动降频至 60 秒省电
@@ -151,18 +168,35 @@ public actor QuoteService {
     public func fetchAllQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {
         guard !items.isEmpty else { return [:] }
 
-        let aShareItems = items.filter { $0.market == .aShare || ($0.market == .index && ($0.symbol.hasSuffix(".SH") || $0.symbol.hasSuffix(".SZ") || $0.symbol.hasSuffix(".BJ"))) }
-        let usItems = items.filter { $0.market == .usStock || ($0.market == .index && !$0.symbol.hasSuffix(".SH") && !$0.symbol.hasSuffix(".SZ") && !$0.symbol.hasSuffix(".BJ")) }
+        let aShareItems = items.filter { $0.isAShareMarket }
+        let hkItems = items.filter { $0.isHKMarket }
+        let usItems = items.filter { $0.isUSMarket }
 
         async let aShareTask = fetchAShareWithFallback(aShareItems)
+        async let hkTask = fetchHKWithFallback(hkItems)
         async let usTask = fetchUSWithFallback(usItems)
 
-        let (aRes, usRes) = await (aShareTask, usTask)
+        let (aRes, hkRes, usRes) = await (aShareTask, hkTask, usTask)
         var merged = aRes
-        for (k, v) in usRes {
-            merged[k] = v
-        }
+        for (k, v) in hkRes { merged[k] = v }
+        for (k, v) in usRes { merged[k] = v }
         return merged
+    }
+
+    private func fetchHKWithFallback(_ items: [WatchlistItem]) async -> [String: StockQuote] {
+        guard !items.isEmpty else { return [:] }
+        var result = await longbridge.fetchQuotes(for: items)
+        var missing = items.filter { result[$0.symbol] == nil }
+        if !missing.isEmpty {
+            let emRes = await eastMoney.fetchQuotes(for: missing)
+            for (k, v) in emRes { result[k] = v }
+        }
+        missing = items.filter { result[$0.symbol] == nil }
+        if !missing.isEmpty {
+            let tcRes = await tencent.fetchQuotes(for: missing)
+            for (k, v) in tcRes { result[k] = v }
+        }
+        return result
     }
 
     private func fetchAShareWithFallback(_ items: [WatchlistItem]) async -> [String: StockQuote] {

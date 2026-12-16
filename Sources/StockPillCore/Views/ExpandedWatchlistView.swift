@@ -13,6 +13,16 @@ public struct ExpandedWatchlistView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var draggingSymbol: String?
     @State private var hoveredSymbol: String?
+    @State private var glowStartAt: Date = .now
+
+    /// Gemini 经典渐变配色（蓝 → 紫 → 青 → 粉红 → 蓝）
+    private static let geminiColors: [Color] = [
+        Color(red: 0.26, green: 0.52, blue: 0.96), // Gemini Blue
+        Color(red: 0.48, green: 0.38, blue: 1.00), // Indigo/Violet
+        Color(red: 0.14, green: 0.76, blue: 0.88), // Cyan
+        Color(red: 0.85, green: 0.40, blue: 0.44), // Magenta/Coral
+        Color(red: 0.26, green: 0.52, blue: 0.96)  // Loop Blue
+    ]
 
     public init(appState: AppState, isDarkSurface: Bool, onCollapse: @escaping () -> Void) {
         self.appState = appState
@@ -226,35 +236,42 @@ public struct ExpandedWatchlistView: View {
         }
     }
 
-    // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除）
+    // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除与 Gemini 流光）
     private var watchlistScrollView: some View {
-        ScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(appState.visibleWatchlist) { item in
-                    watchlistRow(item)
-                        .onDrag {
-                            draggingSymbol = item.symbol
-                            return NSItemProvider(object: item.symbol as NSString)
-                        }
-                        .onDrop(
-                            of: [.text],
-                            delegate: WatchlistDropDelegate(
-                                targetSymbol: item.symbol,
-                                draggingSymbol: $draggingSymbol,
-                                appState: appState
+        let hasActiveGlow = (hoveredSymbol != nil || appState.pinnedSymbol != nil)
+        return TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !hasActiveGlow)) { timeline in
+            let elapsed = hasActiveGlow ? timeline.date.timeIntervalSince(glowStartAt) : 0
+            let spinAngle = Angle.degrees(elapsed * 48.0)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(appState.visibleWatchlist) { item in
+                        watchlistRow(item, spinAngle: spinAngle)
+                            .onDrag {
+                                draggingSymbol = item.symbol
+                                return NSItemProvider(object: item.symbol as NSString)
+                            }
+                            .onDrop(
+                                of: [.text],
+                                delegate: WatchlistDropDelegate(
+                                    targetSymbol: item.symbol,
+                                    draggingSymbol: $draggingSymbol,
+                                    appState: appState
+                                )
                             )
-                        )
+                    }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
         }
     }
 
-    private func watchlistRow(_ item: WatchlistItem) -> some View {
+    private func watchlistRow(_ item: WatchlistItem, spinAngle: Angle) -> some View {
         let quote = appState.quotes[item.symbol]
         let isPinned = appState.pinnedSymbol == item.symbol
         let isHovered = hoveredSymbol == item.symbol
+        let isGlowActive = isPinned || isHovered
         let changePct = quote?.displayChangePercent ?? 0
         let changeVal = quote?.displayChange ?? 0
         let quoteColor = quote != nil ? appState.color(for: changePct) : secondaryTextColor
@@ -327,13 +344,47 @@ public struct ExpandedWatchlistView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 7)
-                .fill(isPinned
-                      ? Color.orange.opacity(isDarkSurface ? 0.14 : 0.10)
-                      : (isHovered ? (isDarkSurface ? Color.white.opacity(0.07) : Color.black.opacity(0.05)) : .clear))
+            ZStack {
+                if isGlowActive {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(
+                            AngularGradient(
+                                colors: Self.geminiColors,
+                                center: .center,
+                                angle: spinAngle
+                            ),
+                            lineWidth: isHovered ? 2.5 : 1.8
+                        )
+                        .blur(radius: 3.5)
+                        .opacity(isHovered ? 0.52 : 0.32)
+                }
+
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isPinned
+                          ? Color(red: 0.26, green: 0.52, blue: 0.96).opacity(isDarkSurface ? 0.14 : 0.10)
+                          : (isHovered ? (isDarkSurface ? Color.white.opacity(0.08) : Color.black.opacity(0.05)) : .clear))
+            }
+        )
+        .overlay(
+            Group {
+                if isGlowActive {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            AngularGradient(
+                                colors: Self.geminiColors,
+                                center: .center,
+                                angle: spinAngle
+                            ),
+                            lineWidth: isPinned ? 1.35 : 1.05
+                        )
+                }
+            }
         )
         .contentShape(Rectangle())
         .onHover { hovering in
+            if hovering && hoveredSymbol == nil {
+                glowStartAt = Date()
+            }
             hoveredSymbol = hovering ? item.symbol : (hoveredSymbol == item.symbol ? nil : hoveredSymbol)
         }
         .onTapGesture {
@@ -341,12 +392,16 @@ public struct ExpandedWatchlistView: View {
         }
     }
 
-    // MARK: - 底部状态栏
+    // MARK: - 底部状态栏（时段提示 + 长桥连接状态轻提示 + 更新时间）
     private var footerBar: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(appState.filterByTradingSession ? MarketHours.activeMarketLabel() : "显示全部自选股")
                 .font(.system(size: 9.5))
                 .foregroundStyle(secondaryTextColor)
+                .lineLimit(1)
+
+            longbridgeStatusBadge
+
             Spacer()
             if let updated = appState.lastUpdatedAt {
                 Text("更新 \(updated, format: .dateTime.hour().minute().second())")
@@ -357,6 +412,38 @@ public struct ExpandedWatchlistView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(isDarkSurface ? Color.white.opacity(0.03) : Color.black.opacity(0.02))
+    }
+
+    private var longbridgeStatusBadge: some View {
+        let (dotColor, labelText): (Color, String) = {
+            switch appState.longbridgeStatus {
+            case .connected:
+                return (.green, "长桥实时")
+            case .expired:
+                return (.orange, "长桥需重连")
+            case .disconnected:
+                return (secondaryTextColor.opacity(0.65), "免费源")
+            }
+        }()
+
+        return Button {
+            appState.onOpenSettings?()
+        } label: {
+            HStack(spacing: 3.5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5.5, height: 5.5)
+                Text(labelText)
+                    .font(.system(size: 9))
+                    .foregroundStyle(appState.longbridgeStatus == .expired ? .orange : secondaryTextColor)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(isDarkSurface ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("点击打开设置管理长桥行情连接")
     }
 
     private func triggerSearch(query: String) {

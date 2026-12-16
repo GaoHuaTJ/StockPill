@@ -8,14 +8,14 @@ public struct EastMoneyProvider: Sendable {
         self.session = session
     }
 
-    /// 批量拉取 A 股 / 指数行情
+    /// 批量拉取 A 股 / 港股 / 指数行情
     public func fetchQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {
-        let aShareItems = items.filter { $0.market == .aShare || ($0.market == .index && ($0.symbol.hasSuffix(".SH") || $0.symbol.hasSuffix(".SZ") || $0.symbol.hasSuffix(".BJ"))) }
-        guard !aShareItems.isEmpty else { return [:] }
+        let targetItems = items.filter { $0.isAShareMarket || $0.isHKMarket }
+        guard !targetItems.isEmpty else { return [:] }
 
         var secIdToItem: [String: WatchlistItem] = [:]
         var secIds: [String] = []
-        for item in aShareItems {
+        for item in targetItems {
             if let secId = SymbolNormalizer.eastMoneySecId(for: item.symbol) {
                 secIdToItem[secId] = item
                 secIds.append(secId)
@@ -41,7 +41,7 @@ public struct EastMoneyProvider: Sendable {
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return [:]
             }
-            return Self.parseBatchResponse(data: data, itemsBySymbol: Dictionary(uniqueKeysWithValues: aShareItems.map { ($0.symbol, $0) }))
+            return Self.parseBatchResponse(data: data, itemsBySymbol: Dictionary(uniqueKeysWithValues: targetItems.map { ($0.symbol, $0) }))
         } catch {
             return [:]
         }
@@ -61,19 +61,16 @@ public struct EastMoneyProvider: Sendable {
         for row in diff {
             guard let rawCode = row["f12"] as? String else { continue }
             let marketNum = (row["f13"] as? Int) ?? (row["f13"] as? String).flatMap(Int.init) ?? 0
-            let suffix: String
+            let symbol: String
             if marketNum == 1 {
-                suffix = ".SH"
+                symbol = "\(rawCode.uppercased()).SH"
+            } else if marketNum == 116 {
+                symbol = SymbolNormalizer.normalize(rawCode, marketHint: .hkStock)
             } else {
                 // 0 可能为深市或北交所，按代码规则区分
                 let normalized = SymbolNormalizer.normalize(rawCode)
-                if normalized.hasSuffix(".BJ") {
-                    suffix = ".BJ"
-                } else {
-                    suffix = ".SZ"
-                }
+                symbol = normalized.hasSuffix(".BJ") ? normalized : "\(rawCode.uppercased()).SZ"
             }
-            let symbol = "\(rawCode.uppercased())\(suffix)"
             let name = (row["f14"] as? String) ?? itemsBySymbol[symbol]?.name ?? symbol
 
             let prevClose = doubleValue(row["f18"]) ?? 0
@@ -83,6 +80,7 @@ public struct EastMoneyProvider: Sendable {
             let change = doubleValue(row["f4"]) ?? (prevClose > 0 ? price - prevClose : 0)
             let changePct = doubleValue(row["f3"]) ?? (prevClose > 0 ? (price - prevClose) / prevClose * 100 : 0)
             let itemMarket = itemsBySymbol[symbol]?.market ?? SymbolNormalizer.inferMarket(from: symbol)
+            let session = symbol.hasSuffix(".HK") ? MarketHours.hkSession() : MarketHours.aShareSession()
 
             result[symbol] = StockQuote(
                 symbol: symbol,
@@ -92,7 +90,7 @@ public struct EastMoneyProvider: Sendable {
                 previousClose: prevClose,
                 change: change,
                 changePercent: changePct,
-                session: MarketHours.aShareSession(),
+                session: session,
                 source: "EastMoney"
             )
         }
@@ -164,11 +162,16 @@ public struct EastMoneyProvider: Sendable {
             case "105", "106", "107":
                 symbol = code.uppercased()
                 market = isIndex ? .index : .usStock
+            case "116":
+                symbol = SymbolNormalizer.normalize(code, marketHint: .hkStock)
+                market = isIndex ? .index : .hkStock
             default:
-                // 跳过港股/期货/债券等非目标市场，或按代码规则兜底
                 if secType.contains("美") {
                     symbol = code.uppercased()
                     market = .usStock
+                } else if secType.contains("港") {
+                    symbol = SymbolNormalizer.normalize(code, marketHint: .hkStock)
+                    market = isIndex ? .index : .hkStock
                 } else {
                     continue
                 }

@@ -3,6 +3,7 @@ import Foundation
 /// 所属市场类型
 public enum MarketType: String, Codable, Sendable, CaseIterable {
     case aShare = "A股"
+    case hkStock = "港股"
     case usStock = "美股"
     case index = "指数"
 }
@@ -107,8 +108,25 @@ public enum SymbolNormalizer {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if trimmed.isEmpty { return trimmed }
 
-        if trimmed.hasSuffix(".SH") || trimmed.hasSuffix(".SZ") || trimmed.hasSuffix(".BJ") || trimmed.hasSuffix(".HK") {
+        if trimmed.hasSuffix(".SH") || trimmed.hasSuffix(".SZ") || trimmed.hasSuffix(".BJ") {
             return trimmed
+        }
+
+        // 港股规范化为 5 位数字 + .HK（如 700.HK / 0700.HK -> 00700.HK）
+        if trimmed.hasSuffix(".HK") {
+            let code = String(trimmed.dropLast(3))
+            if code.allSatisfy(\.isNumber), !code.isEmpty, code.count <= 5 {
+                let padded = String(repeating: "0", count: max(0, 5 - code.count)) + code
+                return "\(padded).HK"
+            }
+            return trimmed
+        }
+
+        // 处理 hk00700 / hk700 格式
+        if trimmed.hasPrefix("HK"), trimmed.dropFirst(2).allSatisfy(\.isNumber), !trimmed.dropFirst(2).isEmpty, trimmed.count <= 7 {
+            let code = String(trimmed.dropFirst(2))
+            let padded = String(repeating: "0", count: max(0, 5 - code.count)) + code
+            return "\(padded).HK"
         }
 
         // 处理 sh600519 / sz000001 / bj830799 格式
@@ -133,6 +151,16 @@ public enum SymbolNormalizer {
             }
         }
 
+        // 纯 5 位数字视为港股代码（如 00700 -> 00700.HK）
+        if trimmed.count == 5, trimmed.allSatisfy(\.isNumber) {
+            return "\(trimmed).HK"
+        }
+
+        if marketHint == .hkStock && trimmed.allSatisfy(\.isNumber) && trimmed.count <= 5 {
+            let padded = String(repeating: "0", count: max(0, 5 - trimmed.count)) + trimmed
+            return "\(padded).HK"
+        }
+
         if marketHint == .aShare && trimmed.allSatisfy(\.isNumber) {
             return "\(trimmed).SH"
         }
@@ -147,21 +175,26 @@ public enum SymbolNormalizer {
         if upper.hasSuffix(".SH") || upper.hasSuffix(".SZ") || upper.hasSuffix(".BJ") {
             return .aShare
         }
+        if upper.hasSuffix(".HK") {
+            return .hkStock
+        }
         return .usStock
     }
 
-    /// 转换为东方财富 secid（沪市 1.xxxxxx，深/北交所 0.xxxxxx）
+    /// 转换为东方财富 secid（沪市 1.xxxxxx，深/北交所 0.xxxxxx，港股 116.xxxxx）
     public static func eastMoneySecId(for symbol: String) -> String? {
         let upper = symbol.uppercased()
         if upper.hasSuffix(".SH") {
             return "1.\(upper.dropLast(3))"
         } else if upper.hasSuffix(".SZ") || upper.hasSuffix(".BJ") {
             return "0.\(upper.dropLast(3))"
+        } else if upper.hasSuffix(".HK") {
+            return "116.\(upper.dropLast(3))"
         }
         return nil
     }
 
-    /// 转换为腾讯行情代码（sh600519 / sz000001 / bj830799 / usAAPL）
+    /// 转换为腾讯行情代码（sh600519 / sz000001 / bj830799 / hk00700 / usAAPL）
     public static func tencentCode(for symbol: String) -> String {
         let upper = symbol.uppercased()
         if upper.hasSuffix(".SH") {
@@ -170,6 +203,8 @@ public enum SymbolNormalizer {
             return "sz\(upper.dropLast(3))"
         } else if upper.hasSuffix(".BJ") {
             return "bj\(upper.dropLast(3))"
+        } else if upper.hasSuffix(".HK") {
+            return "hk\(upper.dropLast(3))"
         } else {
             return "us\(upper)"
         }

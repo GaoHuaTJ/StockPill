@@ -17,6 +17,13 @@ public enum LongbridgeRegion: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// 长桥连接状态
+public enum LongbridgeConnectionStatus: Sendable, Equatable {
+    case connected
+    case expired
+    case disconnected
+}
+
 /// 长桥 OAuth 2.0 凭证模型
 public struct LongbridgeTokenBundle: Codable, Sendable {
     public let accessToken: String
@@ -38,6 +45,7 @@ public actor LongbridgeOAuthManager {
     private let clientIdKeyPrefix = "StockPill.lb.clientId."
 
     private var cachedBundle: LongbridgeTokenBundle?
+    private var tokenRefreshFailed: Bool = false
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
@@ -46,7 +54,16 @@ public actor LongbridgeOAuthManager {
     }
 
     public func isConnected() -> Bool {
-        cachedBundle != nil
+        cachedBundle != nil && !tokenRefreshFailed
+    }
+
+    public func connectionStatus() -> LongbridgeConnectionStatus {
+        guard let bundle = cachedBundle else { return .disconnected }
+        if tokenRefreshFailed { return .expired }
+        if bundle.expiresAt.timeIntervalSinceNow <= 0 && bundle.refreshToken == nil {
+            return .expired
+        }
+        return .connected
     }
 
     public func currentRegion() -> LongbridgeRegion? {
@@ -63,8 +80,10 @@ public actor LongbridgeOAuthManager {
             return (bundle.accessToken, bundle.region)
         }
         if let refreshed = await refreshAccessToken(bundle: bundle, refreshToken: refreshToken) {
+            tokenRefreshFailed = false
             return (refreshed.accessToken, refreshed.region)
         }
+        tokenRefreshFailed = true
         return nil
     }
 
@@ -102,12 +121,14 @@ public actor LongbridgeOAuthManager {
             verifier: verifier
         )
         cachedBundle = bundle
+        tokenRefreshFailed = false
         Self.saveToKeychain(bundle, service: keychainService, account: keychainAccount)
         return bundle
     }
 
     public func disconnect() {
         cachedBundle = nil
+        tokenRefreshFailed = false
         Self.deleteFromKeychain(service: keychainService, account: keychainAccount)
     }
 

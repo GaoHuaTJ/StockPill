@@ -73,6 +73,7 @@ public final class AppState {
 
     // MARK: - 长桥 OAuth 授权状态
     public var isLongbridgeConnected: Bool = false
+    public var longbridgeStatus: LongbridgeConnectionStatus = .disconnected
     public var longbridgeRegion: LongbridgeRegion {
         didSet { UserDefaults.standard.set(longbridgeRegion.rawValue, forKey: Keys.longbridgeRegion) }
     }
@@ -156,7 +157,9 @@ public final class AppState {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
 
         Task {
-            self.isLongbridgeConnected = await LongbridgeOAuthManager.shared.isConnected()
+            let status = await LongbridgeOAuthManager.shared.connectionStatus()
+            self.longbridgeStatus = status
+            self.isLongbridgeConnected = (status == .connected)
         }
     }
 
@@ -320,6 +323,12 @@ public final class AppState {
             tickToken &+= 1
         }
         lastUpdatedAt = Date()
+
+        let status = await LongbridgeOAuthManager.shared.connectionStatus()
+        if longbridgeStatus != status {
+            longbridgeStatus = status
+            isLongbridgeConnected = (status == .connected)
+        }
     }
 
     // MARK: - 轮播与钉选操作
@@ -430,6 +439,7 @@ public final class AppState {
         Task {
             do {
                 _ = try await LongbridgeOAuthManager.shared.authorize(region: region)
+                self.longbridgeStatus = .connected
                 self.isLongbridgeConnected = true
                 self.isAuthorizingLongbridge = false
                 await self.refreshNow()
@@ -443,6 +453,7 @@ public final class AppState {
     public func disconnectLongbridge() {
         Task {
             await LongbridgeOAuthManager.shared.disconnect()
+            self.longbridgeStatus = .disconnected
             self.isLongbridgeConnected = false
             self.longbridgeAuthError = nil
             await self.refreshNow()

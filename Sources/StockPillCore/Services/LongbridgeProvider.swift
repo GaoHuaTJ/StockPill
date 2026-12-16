@@ -14,13 +14,13 @@ public struct LongbridgeProvider: Sendable {
     }
 
     public func fetchQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {
-        let usItems = items.filter { $0.isUSMarket && !$0.symbol.hasPrefix("^") }
-        guard !usItems.isEmpty,
+        let targetItems = items.filter { ($0.isUSMarket || $0.isHKMarket) && !$0.symbol.hasPrefix("^") }
+        guard !targetItems.isEmpty,
               let auth = await oauthManager.validAccessToken() else {
             return [:]
         }
 
-        let lbSymbols = usItems.map { Self.longbridgeSymbol(for: $0.symbol) }
+        let lbSymbols = targetItems.map { Self.longbridgeSymbol(for: $0.symbol) }
         guard let url = URL(string: "\(auth.region.baseURL)/v1/quote/quotes") else { return [:] }
 
         var request = URLRequest(url: url)
@@ -35,7 +35,7 @@ public struct LongbridgeProvider: Sendable {
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return [:]
             }
-            let itemsBySymbol = Dictionary(uniqueKeysWithValues: usItems.map { ($0.symbol, $0) })
+            let itemsBySymbol = Dictionary(uniqueKeysWithValues: targetItems.map { ($0.symbol, $0) })
             return Self.parseQuotesResponse(data: data, itemsBySymbol: itemsBySymbol)
         } catch {
             return [:]
@@ -76,9 +76,17 @@ public struct LongbridgeProvider: Sendable {
 
         for row in rows {
             guard let rawSymbol = row["symbol"] as? String else { continue }
-            let normalizedSymbol = rawSymbol.hasSuffix(".US") ? String(rawSymbol.dropLast(3)) : rawSymbol
+            let normalizedSymbol: String
+            if rawSymbol.hasSuffix(".US") {
+                normalizedSymbol = String(rawSymbol.dropLast(3))
+            } else if rawSymbol.hasSuffix(".HK") {
+                normalizedSymbol = SymbolNormalizer.normalize(rawSymbol, marketHint: .hkStock)
+            } else {
+                normalizedSymbol = rawSymbol
+            }
             let item = itemsBySymbol[normalizedSymbol]
             let name = item?.name ?? normalizedSymbol
+            let isHK = normalizedSymbol.hasSuffix(".HK") || (item?.isHKMarket ?? false)
 
             guard let regularPrice = doubleValue(row["last_done"]), regularPrice > 0 else { continue }
             let prevClose = doubleValue(row["prev_close"]) ?? regularPrice
@@ -87,36 +95,39 @@ public struct LongbridgeProvider: Sendable {
 
             var extPrice: Double?
             var extChangePct: Double?
+            let itemSession = isHK ? MarketHours.hkSession(at: now) : currentSession
 
-            let extDict: [String: Any]?
-            switch currentSession {
-            case .preMarket:
-                extDict = row["pre_market_quote"] as? [String: Any]
-            case .postMarket:
-                extDict = row["post_market_quote"] as? [String: Any]
-            case .overnight:
-                extDict = (row["over_night_quote"] as? [String: Any]) ?? (row["overnight_quote"] as? [String: Any])
-            case .regular, .closed:
-                extDict = nil
-            }
+            if !isHK {
+                let extDict: [String: Any]?
+                switch currentSession {
+                case .preMarket:
+                    extDict = row["pre_market_quote"] as? [String: Any]
+                case .postMarket:
+                    extDict = row["post_market_quote"] as? [String: Any]
+                case .overnight:
+                    extDict = (row["over_night_quote"] as? [String: Any]) ?? (row["overnight_quote"] as? [String: Any])
+                case .regular, .closed:
+                    extDict = nil
+                }
 
-            if let extDict, let p = doubleValue(extDict["last_done"]), p > 0 {
-                extPrice = p
-                let base = doubleValue(extDict["prev_close"]) ?? regularPrice
-                if base > 0 {
-                    extChangePct = ((p - base) / base) * 100
+                if let extDict, let p = doubleValue(extDict["last_done"]), p > 0 {
+                    extPrice = p
+                    let base = doubleValue(extDict["prev_close"]) ?? regularPrice
+                    if base > 0 {
+                        extChangePct = ((p - base) / base) * 100
+                    }
                 }
             }
 
             result[normalizedSymbol] = StockQuote(
                 symbol: normalizedSymbol,
                 name: name,
-                market: item?.market ?? .usStock,
+                market: item?.market ?? (isHK ? .hkStock : .usStock),
                 price: regularPrice,
                 previousClose: prevClose,
                 change: change,
                 changePercent: changePercent,
-                session: currentSession,
+                session: itemSession,
                 extendedPrice: extPrice,
                 extendedChangePercent: extChangePct,
                 updatedAt: now,

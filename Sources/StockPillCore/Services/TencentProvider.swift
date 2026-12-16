@@ -68,9 +68,14 @@ public struct TencentProvider: Sendable {
             let change = Double(fields[31]) ?? (prevClose > 0 ? price - prevClose : 0)
             let changePct = Double(fields[32]) ?? (prevClose > 0 ? (price - prevClose) / prevClose * 100 : 0)
 
-            let session: MarketSession = (item.market == .usStock)
-                ? MarketHours.usSession()
-                : MarketHours.aShareSession()
+            let session: MarketSession
+            if item.isHKMarket {
+                session = MarketHours.hkSession()
+            } else if item.isUSMarket {
+                session = MarketHours.usSession()
+            } else {
+                session = MarketHours.aShareSession()
+            }
 
             results[item.symbol] = StockQuote(
                 symbol: item.symbol,

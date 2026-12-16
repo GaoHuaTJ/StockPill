@@ -26,9 +26,14 @@ public struct WatchlistItem: Codable, Sendable, Equatable, Identifiable, Hashabl
         market == .aShare || (market == .index && (symbol.hasSuffix(".SH") || symbol.hasSuffix(".SZ") || symbol.hasSuffix(".BJ")))
     }
 
+    /// 是否属于港股市场（含港股个股及港股指数）
+    public var isHKMarket: Bool {
+        market == .hkStock || (market == .index && symbol.hasSuffix(".HK"))
+    }
+
     /// 是否属于美股市场（含美股个股及美股指数）
     public var isUSMarket: Bool {
-        !isAShareMarket
+        !isAShareMarket && !isHKMarket
     }
 
     /// 默认自选股列表（覆盖 A 股指数、代表性 A 股及美股科技股）

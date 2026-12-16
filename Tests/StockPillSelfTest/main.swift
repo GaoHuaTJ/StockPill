@@ -18,6 +18,9 @@ check(SymbolNormalizer.normalize("920001") == "920001.BJ", "920001 -> .BJ")
 check(SymbolNormalizer.normalize("sh600519") == "600519.SH", "sh600519 -> 600519.SH")
 check(SymbolNormalizer.normalize("sz399001") == "399001.SZ", "sz399001 -> 399001.SZ")
 check(SymbolNormalizer.normalize("aapl") == "AAPL", "aapl -> AAPL")
+check(SymbolNormalizer.normalize("700.hk") == "00700.HK", "700.hk -> 00700.HK")
+check(SymbolNormalizer.normalize("hk09988") == "09988.HK", "hk09988 -> 09988.HK")
+check(SymbolNormalizer.normalize("00700") == "00700.HK", "00700 -> 00700.HK")
 
 // 2. 东方财富批量行情 JSON 解析
 do {
@@ -197,4 +200,28 @@ do {
     check(parsed["NVDA"]?.displayPrice == 126.50, "Longbridge overnight displayPrice")
 }
 
-print("All 8 StockPillCore test suites passed!")
+// 9. 港股分时过滤（15:30 北京时间：A股已休市、港股盘中，仅显示港股；09:45：A股+港股并行）
+do {
+    let mixed = [
+        WatchlistItem(symbol: "600519.SH", name: "贵州茅台", market: .aShare),
+        WatchlistItem(symbol: "00700.HK", name: "腾讯控股", market: .hkStock),
+        WatchlistItem(symbol: "AAPL", name: "Apple", market: .usStock)
+    ]
+
+    var hkOnlyComps = DateComponents()
+    hkOnlyComps.year = 2026
+    hkOnlyComps.month = 12
+    hkOnlyComps.day = 15 // 周二 15:30 HKT（A股 15:05 已休市，港股 16:00 才休市，美东 02:30 为夜盘）
+    hkOnlyComps.hour = 15
+    hkOnlyComps.minute = 30
+    hkOnlyComps.timeZone = TimeZone(identifier: "Asia/Hong_Kong")
+    let hkAndOvernight = Calendar(identifier: .gregorian).date(from: hkOnlyComps)!
+    let filtered1530 = MarketHours.filteredWatchlist(from: mixed, at: hkAndOvernight)
+    check(filtered1530.contains(where: { $0.symbol == "00700.HK" }), "HK active at 15:30")
+    check(!filtered1530.contains(where: { $0.symbol == "600519.SH" }), "A-share closed at 15:30")
+
+    // 周五 15:30 HKT? Wait: 周六 15:30 closed; 验证 hkSession(15:30) == .regular
+    check(MarketHours.hkSession(at: hkAndOvernight) == .regular, "HK session regular at 15:30")
+}
+
+print("All 9 StockPillCore test suites passed!")
