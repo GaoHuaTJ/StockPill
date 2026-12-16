@@ -39,10 +39,12 @@ public struct ExpandedWatchlistView: View {
             }
             headerBar
             Divider().opacity(isDarkSurface ? 0.16 : 0.25)
-            searchBar
-            Divider().opacity(isDarkSurface ? 0.12 : 0.2)
+            if !appState.isNonTradingMode {
+                searchBar
+                Divider().opacity(isDarkSurface ? 0.12 : 0.2)
+            }
 
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !appState.isNonTradingMode && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchResultList
             } else {
                 watchlistScrollView
@@ -284,8 +286,12 @@ public struct ExpandedWatchlistView: View {
                         .foregroundStyle(primaryTextColor)
                         .lineLimit(1)
 
-                    if let quote, quote.session == .preMarket || quote.session == .postMarket || quote.session == .overnight {
-                        let badgeColor: Color = (quote.session == .overnight) ? .indigo : .orange
+                    if let quote, quote.session == .preMarket || quote.session == .postMarket || quote.session == .overnight || quote.session == .hyperliquid7x24 {
+                        let badgeColor: Color = switch quote.session {
+                        case .overnight: .indigo
+                        case .hyperliquid7x24: .teal
+                        default: .orange
+                        }
                         Text(quote.session.rawValue)
                             .font(.system(size: 8.5, weight: .semibold))
                             .padding(.horizontal, 4)
@@ -324,7 +330,7 @@ public struct ExpandedWatchlistView: View {
                     .foregroundStyle(secondaryTextColor)
             }
 
-            if isHovered {
+            if isHovered && !appState.isNonTradingMode {
                 Button {
                     appState.removeItem(item)
                 } label: {
@@ -394,12 +400,14 @@ public struct ExpandedWatchlistView: View {
     // MARK: - 底部状态栏（时段提示 + 长桥连接状态轻提示 + 更新时间）
     private var footerBar: some View {
         HStack(spacing: 6) {
-            Text(appState.filterByTradingSession ? MarketHours.activeMarketLabel() : "显示全部自选股")
+            Text((appState.isNonTradingMode || appState.filterByTradingSession) ? MarketHours.activeMarketLabel() : "显示全部自选股")
                 .font(.system(size: 9.5))
                 .foregroundStyle(secondaryTextColor)
                 .lineLimit(1)
 
-            longbridgeStatusBadge
+            if !appState.isNonTradingMode {
+                longbridgeStatusBadge
+            }
 
             Spacer()
             if let updated = appState.lastUpdatedAt {

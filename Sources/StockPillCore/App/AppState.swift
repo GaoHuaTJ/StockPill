@@ -164,7 +164,15 @@ public final class AppState {
     }
 
     // MARK: - 当前时段可见的自选股列表
+    /// 是否处于非交易日模式（A股、港股、美股全部休市时锁定七姐妹+SPCX+QQQ并切至 Hyperliquid 7×24）
+    public var isNonTradingMode: Bool {
+        MarketHours.isAllMarketsClosed()
+    }
+
     public var visibleWatchlist: [WatchlistItem] {
+        if isNonTradingMode {
+            return WatchlistItem.nonTradingWatchlist
+        }
         guard filterByTradingSession else { return watchlist }
         return MarketHours.filteredWatchlist(from: watchlist)
     }

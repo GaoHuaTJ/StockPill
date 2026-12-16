@@ -1,6 +1,6 @@
 # StockPill
 
-> 一款极简、轻量的 macOS 原生悬浮股票胶囊应用——支持**桌面液态玻璃胶囊**与**顶部灵动岛**双态无缝切换，实时追踪 A 股、美股（含盘前/盘后/夜盘）及主要大盘指数与 ETF 价格波动。
+> 一款极简、轻量的 macOS 原生悬浮股票胶囊应用——支持**桌面液态玻璃胶囊**与**顶部灵动岛**双态无缝切换，实时追踪 A 股、港股、美股（含盘前/盘后/夜盘）、加密货币，并在周末休市时段自动切换 Hyperliquid 7×24 报价。
 
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-black)
 ![Language](https://img.shields.io/badge/language-Swift%206-orange)
@@ -25,16 +25,19 @@
 - **硬件刘海原生避让**：自动读取 `NSScreen` 刘海几何尺寸，在刘海屏上以「左翼标的 + 中间留空 + 右翼报价」分置展示，高价股/指数自动微幅等比收紧防截断。
 - **全局悬浮置顶与多屏归位**：基于 AppKit `NSPanel` 实现全屏应用之上置顶显示；监听显示器热插拔与分辨率变化自动安全归位，防止窗口丢失。
 
-### 2. 多市场实时行情与长桥夜盘接入
+### 2. 多市场实时行情、长桥夜盘与休市 7×24 双模式
 - **覆盖市场**：
   - **A 股**：上证（`.SH`）、深证（`.SZ`）、北交所（`.BJ`）
+  - **港股**：常规及午休时段（`.HK`）
   - **美股**：常规盘中 + 盘前 + 盘后 + **夜盘（Overnight，20:00–03:55 ET）**
+  - **加密货币**：`BTC-USD`、`ETH-USD`、`SOL-USD` 等 7×24 全天候行情（Yahoo Finance）
   - **大盘指数与 ETF**：上证指数、深证成指、沪深 300 及主流 ETF
 - **开箱即用 + 长桥 OAuth 2.0 增强**：
   - 默认内置免费公开数据源（东方财富 / 腾讯行情互备，Yahoo Finance / 腾讯），无需任何配置即可运行。
   - 在偏好设置中支持**长桥 OpenAPI OAuth 2.0 网页授权**（PKCE + 本地回环回调 + Keychain 安全存储），授权后自动启用长桥实时行情并解锁美股**夜盘**实时报价。
-- **分时智能过滤与节能降频**：
-  - 支持按交易时段自动切换展示：A 股盘中 + 美股夜盘同时显示；美股盘前/盘中/盘后仅显示美股；休市时段自动展示全部并降频至 60 秒轮询以降低能耗。
+- **交易日 / 非交易日自动双模式切换**：
+  - **交易日模式**：按活跃交易时段自动过滤展示（例如 A 股 + 港股 + 美股夜盘并行展示，加密货币全天候显示），保留搜索添加与悬停删除管理。
+  - **非交易日模式（Hyperliquid `xyz` 7×24）**：当 A 股、港股、美股全部休市（如周末）时，自动锁定展示 **七姐妹（AAPL / MSFT / GOOGL / AMZN / NVDA / META / TSLA）+ SPCX + QQQ (XYZ100)**，从 Hyperliquid `xyz` 市场拉取 7×24 实时报价并打上 `7×24` 标签（自动隐藏搜索框与删除按钮）；周一进入夜盘或开盘后自动切回交易日自选股与常规数据源。
 
 ### 3. 极致紧凑的信息展示与动效交互
 - **常态（收起态）**：
@@ -80,7 +83,8 @@ StockPill/
 │   │   │   ├── LongbridgeProvider.swift     # 长桥实时行情与美股夜盘数据源
 │   │   │   ├── EastMoneyProvider.swift      # 东方财富行情 & 搜索接口
 │   │   │   ├── TencentProvider.swift        # 腾讯行情备用源
-│   │   │   └── YahooProvider.swift          # Yahoo Finance 美股盘前盘后源
+│   │   │   ├── YahooProvider.swift          # Yahoo Finance 美股盘前盘后与加密货币源
+│   │   │   └── HyperliquidProvider.swift    # Hyperliquid xyz 休市 7×24 永续数据源
 │   │   └── Views/
 │   │       ├── PillContainerView.swift      # 液态玻璃/灵动岛双态容器与悬停流光
 │   │       ├── CompactTickerView.swift      # 紧凑单股轮播、垂直翻页与刘海左右翼布局

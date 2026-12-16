@@ -131,8 +131,12 @@ public struct CompactTickerView: View {
 
     @ViewBuilder
     private func extendedBadge(quote: StockQuote) -> some View {
-        if quote.session == .preMarket || quote.session == .postMarket || quote.session == .overnight {
-            let badgeColor: Color = (quote.session == .overnight) ? .indigo : .orange
+        if quote.session == .preMarket || quote.session == .postMarket || quote.session == .overnight || quote.session == .hyperliquid7x24 {
+            let badgeColor: Color = switch quote.session {
+            case .overnight: .indigo
+            case .hyperliquid7x24: .teal
+            default: .orange
+            }
             Text(quote.session.rawValue)
                 .font(.system(size: 8, weight: .semibold))
                 .padding(.horizontal, 3.5)
@@ -184,6 +188,9 @@ public struct CompactTickerView: View {
 
     private func shortDisplayName(for item: WatchlistItem, quote: StockQuote?) -> String {
         let name = quote?.name ?? item.name
+        if item.market == .crypto {
+            return item.symbol.hasSuffix("-USD") ? String(item.symbol.dropLast(4)) : item.symbol
+        }
         if item.market == .usStock {
             return item.symbol
         }

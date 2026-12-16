@@ -80,7 +80,11 @@ public enum MarketHours {
         let hasAShare = items.contains { $0.isAShareMarket }
         let hasHK = items.contains { $0.isHKMarket }
         let hasUS = items.contains { $0.isUSMarket }
+        let hasCrypto = items.contains { $0.isCryptoMarket }
 
+        if hasCrypto {
+            return true
+        }
         if hasAShare && aShareSession(at: date) != .closed {
             return true
         }
@@ -93,8 +97,19 @@ public enum MarketHours {
         return false
     }
 
-    /// 按当前交易时段过滤展示标的（多市场并行活跃时自动合并展示，休市时返回全部）
+    /// 是否处于全市场休市（非交易日/周末：A 股、港股、美股均休市）
+    public static func isAllMarketsClosed(at date: Date = Date()) -> Bool {
+        aShareSession(at: date) == .closed &&
+        hkSession(at: date) == .closed &&
+        usSession(at: date) == .closed
+    }
+
+    /// 按当前交易时段过滤展示标的（全市场休市切为 Hyperliquid 7×24 固定列表，交易日按活跃市场合并展示）
     public static func filteredWatchlist(from items: [WatchlistItem], at date: Date = Date()) -> [WatchlistItem] {
+        if isAllMarketsClosed(at: date) {
+            return WatchlistItem.nonTradingWatchlist
+        }
+
         let aActive = aShareSession(at: date) != .closed
         let hkActive = hkSession(at: date) != .closed
         let uActive = usSession(at: date) != .closed
@@ -102,7 +117,8 @@ public enum MarketHours {
         let activeItems = items.filter { item in
             (item.isAShareMarket && aActive) ||
             (item.isHKMarket && hkActive) ||
-            (item.isUSMarket && uActive)
+            (item.isUSMarket && uActive) ||
+            item.isCryptoMarket
         }
         return activeItems.isEmpty ? items : activeItems
     }
@@ -120,7 +136,7 @@ public enum MarketHours {
         if uActive { parts.append("美股\(uSession.rawValue)") }
 
         if parts.isEmpty {
-            return "休市时段 · 显示全部"
+            return "休市时段 · Hyperliquid 7×24"
         }
         if parts.count == 1 {
             return "\(parts[0]) · 仅显示\(parts[0].hasPrefix("美股") ? "美股" : parts[0])"
@@ -128,9 +144,9 @@ public enum MarketHours {
         return parts.joined(separator: " + ")
     }
 
-    /// 计算有效刷新间隔：交易时段采用用户设定间隔，非交易时段自动降频至 60 秒省电
+    /// 计算有效刷新间隔：交易时段与非交易日 Hyperliquid 7×24 均采用用户设定间隔
     public static func effectiveInterval(baseInterval: TimeInterval, items: [WatchlistItem], at date: Date = Date()) -> TimeInterval {
-        if isAnyMarketActive(for: items, at: date) {
+        if isAllMarketsClosed(at: date) || isAnyMarketActive(for: items, at: date) {
             return max(1, min(30, baseInterval))
         }
         return max(60, baseInterval)
@@ -143,6 +159,7 @@ public actor QuoteService {
     private let tencent: TencentProvider
     private let yahoo: YahooProvider
     private let longbridge: LongbridgeProvider
+    private let hyperliquid: HyperliquidProvider
 
     public init() {
         let session = Self.makeEphemeralSession()
@@ -150,6 +167,7 @@ public actor QuoteService {
         self.tencent = TencentProvider(session: session)
         self.yahoo = YahooProvider(session: session)
         self.longbridge = LongbridgeProvider(session: session)
+        self.hyperliquid = HyperliquidProvider(session: session)
     }
 
     /// 零缓存瞬态 URLSession，避免高频轮询在内存和磁盘堆积 URLCache
@@ -164,22 +182,29 @@ public actor QuoteService {
         return URLSession(configuration: config)
     }
 
-    /// 拉取全部自选股最新行情（自动按市场分流与主备兜底）
-    public func fetchAllQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {
+    /// 拉取全部自选股最新行情（全市场休市切至 Hyperliquid 7×24，交易日自动按市场分流与主备兜底）
+    public func fetchAllQuotes(for items: [WatchlistItem], at date: Date = Date()) async -> [String: StockQuote] {
         guard !items.isEmpty else { return [:] }
+
+        if MarketHours.isAllMarketsClosed(at: date) {
+            return await hyperliquid.fetchQuotes(for: items)
+        }
 
         let aShareItems = items.filter { $0.isAShareMarket }
         let hkItems = items.filter { $0.isHKMarket }
         let usItems = items.filter { $0.isUSMarket }
+        let cryptoItems = items.filter { $0.isCryptoMarket }
 
         async let aShareTask = fetchAShareWithFallback(aShareItems)
         async let hkTask = fetchHKWithFallback(hkItems)
         async let usTask = fetchUSWithFallback(usItems)
+        async let cryptoTask = yahoo.fetchQuotes(for: cryptoItems)
 
-        let (aRes, hkRes, usRes) = await (aShareTask, hkTask, usTask)
+        let (aRes, hkRes, usRes, cryptoRes) = await (aShareTask, hkTask, usTask, cryptoTask)
         var merged = aRes
         for (k, v) in hkRes { merged[k] = v }
         for (k, v) in usRes { merged[k] = v }
+        for (k, v) in cryptoRes { merged[k] = v }
         return merged
     }
 
@@ -240,9 +265,36 @@ public actor QuoteService {
 
         var results = await eastMoney.search(query: trimmed)
 
-        // 若输入看起来像直接代码（纯数字或纯英文美股代码），且搜索列表未包含，则提供直接添加选项
+        // 内置主流加密货币快捷匹配（支持输入 BTC / 比特币 / BTC-USD 等）
+        let lowerQuery = trimmed.lowercased()
+        let cryptoCatalog: [(symbol: String, name: String, aliases: [String])] = [
+            ("BTC-USD", "比特币 Bitcoin", ["btc", "btcusd", "btc-usd", "bitcoin", "比特币"]),
+            ("ETH-USD", "以太坊 Ethereum", ["eth", "ethusd", "eth-usd", "ethereum", "以太坊"]),
+            ("SOL-USD", "Solana", ["sol", "solusd", "sol-usd", "solana"]),
+            ("DOGE-USD", "狗狗币 Dogecoin", ["doge", "dogeusd", "doge-usd", "dogecoin", "狗狗币"]),
+            ("XRP-USD", "瑞波币 XRP", ["xrp", "xrpusd", "xrp-usd", "ripple", "瑞波币"]),
+            ("BNB-USD", "币安币 BNB", ["bnb", "bnbusd", "bnb-usd", "币安币"])
+        ]
+        var cryptoMatches: [StockSearchResult] = []
+        for entry in cryptoCatalog {
+            if entry.aliases.contains(where: { $0.contains(lowerQuery) || lowerQuery == $0 }) {
+                cryptoMatches.append(StockSearchResult(
+                    symbol: entry.symbol,
+                    name: entry.name,
+                    market: .crypto,
+                    isIndex: false
+                ))
+            }
+        }
+        if !cryptoMatches.isEmpty {
+            let matchedSymbols = Set(cryptoMatches.map(\.symbol))
+            results.removeAll { matchedSymbols.contains($0.symbol) }
+            results.insert(contentsOf: cryptoMatches, at: 0)
+        }
+
+        // 若输入看起来像直接代码（纯数字或纯英文美股/加密代码），且搜索列表未包含，则提供直接添加选项
         let normalized = SymbolNormalizer.normalize(trimmed)
-        let isLikelyCode = trimmed.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "^") }
+        let isLikelyCode = trimmed.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "^" || $0 == "-") }
         if isLikelyCode && !results.contains(where: { $0.symbol == normalized }) {
             let market = SymbolNormalizer.inferMarket(from: normalized)
             results.append(StockSearchResult(

@@ -9,7 +9,7 @@ public struct YahooProvider: Sendable {
     }
 
     public func fetchQuotes(for items: [WatchlistItem]) async -> [String: StockQuote] {
-        let usItems = items.filter { $0.market == .usStock || ($0.market == .index && !$0.symbol.hasSuffix(".SH") && !$0.symbol.hasSuffix(".SZ") && !$0.symbol.hasSuffix(".BJ")) }
+        let usItems = items.filter { $0.market == .usStock || $0.market == .crypto || ($0.market == .index && !$0.symbol.hasSuffix(".SH") && !$0.symbol.hasSuffix(".SZ") && !$0.symbol.hasSuffix(".BJ")) }
         guard !usItems.isEmpty else { return [:] }
 
         return await withTaskGroup(of: (String, StockQuote?).self, returning: [String: StockQuote].self) { group in
@@ -74,12 +74,12 @@ public struct YahooProvider: Sendable {
         let change = regularPrice - prevClose
         let changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0
 
-        // 检测是否处于盘前或盘后交易时段，并从分时数据提取最新扩展时段价格
-        let session = detectSession(meta: meta, now: now)
+        // 加密货币为 7×24 小时全天候市场，不走美股盘前/盘后判断
+        let session: MarketSession = item.market == .crypto ? .regular : detectSession(meta: meta, now: now)
         var extendedPrice: Double?
         var extendedChangePct: Double?
 
-        if session == .preMarket || session == .postMarket {
+        if item.market != .crypto && (session == .preMarket || session == .postMarket) {
             if let latestExt = latestExtendedClose(from: first, meta: meta, session: session), latestExt > 0 {
                 extendedPrice = latestExt
                 if regularPrice > 0 {

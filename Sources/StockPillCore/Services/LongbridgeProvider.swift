@@ -106,7 +106,7 @@ public struct LongbridgeProvider: Sendable {
                     extDict = row["post_market_quote"] as? [String: Any]
                 case .overnight:
                     extDict = (row["over_night_quote"] as? [String: Any]) ?? (row["overnight_quote"] as? [String: Any])
-                case .regular, .closed:
+                case .regular, .hyperliquid7x24, .closed:
                     extDict = nil
                 }
 

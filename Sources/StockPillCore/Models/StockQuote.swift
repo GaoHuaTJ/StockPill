@@ -5,6 +5,7 @@ public enum MarketType: String, Codable, Sendable, CaseIterable {
     case aShare = "A股"
     case hkStock = "港股"
     case usStock = "美股"
+    case crypto = "加密"
     case index = "指数"
 }
 
@@ -14,6 +15,7 @@ public enum MarketSession: String, Codable, Sendable {
     case preMarket = "盘前"
     case postMarket = "盘后"
     case overnight = "夜盘"
+    case hyperliquid7x24 = "7×24"
     case closed = "休市"
 }
 
@@ -177,6 +179,9 @@ public enum SymbolNormalizer {
         }
         if upper.hasSuffix(".HK") {
             return .hkStock
+        }
+        if upper.hasSuffix("-USD") || upper.hasSuffix("-USDT") || upper.hasSuffix("-HKD") || upper.hasSuffix("-EUR") || upper.hasSuffix("-CNY") {
+            return .crypto
         }
         return .usStock
     }

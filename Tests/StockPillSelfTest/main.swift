@@ -135,7 +135,12 @@ do {
     let sunday = Calendar(identifier: .gregorian).date(from: comps)!
 
     let interval = MarketHours.effectiveInterval(baseInterval: 3.0, items: WatchlistItem.defaults, at: sunday)
-    check(interval == 60.0, "Off-hours throttles to 60s")
+    check(interval == 3.0, "Weekend Hyperliquid 7x24 keeps base polling interval")
+    check(MarketHours.isAllMarketsClosed(at: sunday), "All stock markets closed on Sunday")
+    let weekendList = MarketHours.filteredWatchlist(from: WatchlistItem.defaults, at: sunday)
+    check(weekendList.count == 9, "Non-trading watchlist has M7 + SPCX + QQQ (9 items)")
+    check(weekendList.contains(where: { $0.symbol == "SPCX" }), "Non-trading watchlist includes SPCX")
+    check(weekendList.contains(where: { $0.symbol == "QQQ" }), "Non-trading watchlist includes QQQ")
 }
 
 // 7. 分时展示过滤（A股盘中 + 美股夜盘同时显示；美股盘前/盘中/盘后仅显示美股）
@@ -224,4 +229,73 @@ do {
     check(MarketHours.hkSession(at: hkAndOvernight) == .regular, "HK session regular at 15:30")
 }
 
-print("All 9 StockPillCore test suites passed!")
+// 10. 加密货币 BTC-USD Yahoo Finance 解析与 7×24 全天候过滤
+do {
+    check(SymbolNormalizer.inferMarket(from: "BTC-USD") == .crypto, "BTC-USD inferred as crypto")
+    let btcItem = WatchlistItem(symbol: "BTC-USD", name: "比特币 Bitcoin")
+    check(btcItem.isCryptoMarket, "btcItem.isCryptoMarket")
+    check(!btcItem.isUSMarket, "btcItem is not US market")
+
+    let json = """
+    {
+      "chart": {
+        "result": [{
+          "meta": {
+            "shortName": "Bitcoin USD",
+            "regularMarketPrice": 104523.45,
+            "chartPreviousClose": 102000.0
+          }
+        }]
+      }
+    }
+    """
+    let btcQuote = YahooProvider.parseChartResponse(data: Data(json.utf8), item: btcItem)
+    check(btcQuote != nil, "BTC-USD quote parsed")
+    check(btcQuote?.market == .crypto, "BTC-USD market is crypto")
+    check(btcQuote?.session == .regular, "BTC-USD session always regular")
+    check(btcQuote?.price == 104523.45, "BTC-USD price parsed")
+    check(btcQuote?.source == "Yahoo", "BTC-USD source is Yahoo")
+
+    let mixed = [
+        WatchlistItem(symbol: "600519.SH", name: "贵州茅台", market: .aShare),
+        btcItem
+    ]
+    var cnCal = Calendar(identifier: .gregorian)
+    cnCal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let aShareOpen = cnCal.date(from: DateComponents(year: 2026, month: 4, day: 15, hour: 10, minute: 0))!
+    let filtered = MarketHours.filteredWatchlist(from: mixed, at: aShareOpen)
+    check(filtered.contains(where: { $0.symbol == "600519.SH" }), "A-share active during CN hours")
+    check(filtered.contains(where: { $0.symbol == "BTC-USD" }), "Crypto remains active 24/7 during CN hours")
+}
+
+// 11. Hyperliquid xyz 7×24 解析（NVDA / SPCX / QQQ->XYZ100）
+do {
+    let hlJSON = """
+    [
+      {
+        "universe": [
+          { "name": "xyz:NVDA" },
+          { "name": "xyz:SPCX" },
+          { "name": "xyz:XYZ100" }
+        ]
+      },
+      [
+        { "markPx": "142.50", "prevDayPx": "140.00" },
+        { "markPx": "188.20", "prevDayPx": "180.00" },
+        { "markPx": "21500.00", "prevDayPx": "21250.00" }
+      ]
+    ]
+    """
+    let parsed = HyperliquidProvider.parseResponse(
+        data: Data(hlJSON.utf8),
+        items: WatchlistItem.nonTradingWatchlist
+    )
+    check(parsed["NVDA"]?.price == 142.50, "Hyperliquid NVDA price")
+    check(parsed["NVDA"]?.session == .hyperliquid7x24, "Hyperliquid NVDA session is 7x24")
+    check(parsed["NVDA"]?.source == "Hyperliquid", "Hyperliquid source tag")
+    check(parsed["SPCX"]?.price == 188.20, "Hyperliquid SPCX price")
+    check(parsed["QQQ"]?.price == 21500.00, "Hyperliquid QQQ fallback to XYZ100")
+    check(parsed["QQQ"]?.name == "QQQ (XYZ100)", "Hyperliquid QQQ display name")
+}
+
+print("All 11 StockPillCore test suites passed!")

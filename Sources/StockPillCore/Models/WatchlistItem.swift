@@ -31,9 +31,14 @@ public struct WatchlistItem: Codable, Sendable, Equatable, Identifiable, Hashabl
         market == .hkStock || (market == .index && symbol.hasSuffix(".HK"))
     }
 
+    /// 是否属于加密货币市场（7×24 全天候）
+    public var isCryptoMarket: Bool {
+        market == .crypto
+    }
+
     /// 是否属于美股市场（含美股个股及美股指数）
     public var isUSMarket: Bool {
-        !isAShareMarket && !isHKMarket
+        !isAShareMarket && !isHKMarket && !isCryptoMarket
     }
 
     /// 默认自选股列表（覆盖 A 股指数、代表性 A 股及美股科技股）
@@ -44,6 +49,19 @@ public struct WatchlistItem: Codable, Sendable, Equatable, Identifiable, Hashabl
         WatchlistItem(symbol: "600519.SH", name: "贵州茅台", market: .aShare),
         WatchlistItem(symbol: "AAPL", name: "Apple", market: .usStock),
         WatchlistItem(symbol: "NVDA", name: "NVIDIA", market: .usStock)
+    ]
+
+    /// 非交易日（全市场休市）固定锁定标的：七姐妹 + SPCX + QQQ（Hyperliquid 7×24）
+    public static let nonTradingWatchlist: [WatchlistItem] = [
+        WatchlistItem(symbol: "AAPL", name: "Apple", market: .usStock),
+        WatchlistItem(symbol: "MSFT", name: "Microsoft", market: .usStock),
+        WatchlistItem(symbol: "GOOGL", name: "Alphabet", market: .usStock),
+        WatchlistItem(symbol: "AMZN", name: "Amazon", market: .usStock),
+        WatchlistItem(symbol: "NVDA", name: "NVIDIA", market: .usStock),
+        WatchlistItem(symbol: "META", name: "Meta", market: .usStock),
+        WatchlistItem(symbol: "TSLA", name: "Tesla", market: .usStock),
+        WatchlistItem(symbol: "SPCX", name: "SpaceX", market: .usStock),
+        WatchlistItem(symbol: "QQQ", name: "QQQ (XYZ100)", market: .usStock)
     ]
 }
 
