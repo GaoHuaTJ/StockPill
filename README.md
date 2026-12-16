@@ -9,6 +9,22 @@
 
 ---
 
+## 效果演示
+
+<p align="center">
+  <img src="docs/images/demo.gif" width="760" alt="StockPill 交互演示" />
+</p>
+
+| 灵动岛 · 紧凑态 | 灵动岛 · 展开态 |
+| :---: | :---: |
+| <img src="docs/images/1.jpg" width="420" alt="灵动岛紧凑态" /> | <img src="docs/images/2.jpg" width="420" alt="灵动岛展开态" /> |
+
+| 桌面液态玻璃 · 紧凑态 | 桌面液态玻璃 · 展开态 |
+| :---: | :---: |
+| <img src="docs/images/3.jpg" width="420" alt="桌面液态玻璃紧凑态" /> | <img src="docs/images/4.jpg" width="420" alt="桌面液态玻璃展开态" /> |
+
+---
+
 ## 设计理念
 
 不想打开笨重的行情软件，也不想切屏打断当前工作流。**StockPill** 以极小的视觉占用常驻桌面或屏幕顶部刘海区，一眼掌握自选股与大盘动态：
@@ -98,6 +114,8 @@ StockPill/
 │       └── main.swift                       # 核心解析、分时过滤与夜盘逻辑自测套件
 ├── Resources/
 │   └── AppIcon.icns                         # macOS 原生应用图标
+├── docs/
+│   └── images/                              # README 演示截图与动图
 └── Scripts/
     └── build_app.sh                         # 编译并打包生成 StockPill.app 与 StockPill.dmg
 ```
