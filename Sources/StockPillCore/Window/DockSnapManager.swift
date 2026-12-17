@@ -122,4 +122,20 @@ public final class DockSnapManager {
         let distanceToTop = screen.frame.maxY - panelFrame.maxY
         return distanceToTop >= detachThreshold
     }
+
+    /// 判断当前窗口是否拖到目标屏幕下边缘靠中间区域（支持内置与外接显示器）
+    public func shouldSnapToBottomCenter(panelFrame: NSRect, on screen: NSScreen) -> Bool {
+        let visualBottom = panelFrame.minY + Self.outerGlowPadding
+        let distanceToBottom = visualBottom - screen.visibleFrame.minY
+        let horizontalTolerance = max(140, screen.frame.width * 0.16)
+        return distanceToBottom <= 48 && abs(panelFrame.midX - screen.frame.midX) <= horizontalTolerance
+    }
+
+    /// 计算吸附到目标屏幕下边缘中央时的 Panel 原点（保持 14pt 视觉呼吸间距）
+    public func bottomCenterOrigin(panelSize: CGSize, on screen: NSScreen) -> NSPoint {
+        let bottomGap: CGFloat = 14
+        let x = round(screen.frame.midX - panelSize.width / 2)
+        let y = screen.visibleFrame.minY + bottomGap - Self.outerGlowPadding
+        return clampedOrigin(NSPoint(x: x, y: y), size: panelSize, on: screen)
+    }
 }

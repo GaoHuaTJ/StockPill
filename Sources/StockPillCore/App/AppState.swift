@@ -171,7 +171,7 @@ public final class AppState {
 
     public var visibleWatchlist: [WatchlistItem] {
         if isNonTradingMode {
-            return WatchlistItem.nonTradingWatchlist
+            return MarketHours.filteredWatchlist(from: watchlist)
         }
         guard filterByTradingSession else { return watchlist }
         return MarketHours.filteredWatchlist(from: watchlist)
@@ -469,9 +469,9 @@ public final class AppState {
     }
 
     // MARK: - 涨跌颜色辅助
-    public func color(for changePercent: Double) -> Color {
+    public func color(for changePercent: Double, isDarkSurface: Bool = false) -> Color {
         if abs(changePercent) < 0.0001 {
-            return .secondary
+            return isDarkSurface ? Color.white.opacity(0.65) : .secondary
         }
         let isUp = changePercent > 0
         if upColorIsRed {

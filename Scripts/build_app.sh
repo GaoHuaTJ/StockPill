@@ -65,7 +65,17 @@ cat > "${CONTENTS_DIR}/Info.plist" << 'EOF'
 </plist>
 EOF
 
-codesign --force --deep --sign - "${APP_BUNDLE}"
+SIGN_IDENTITY="${STOCKPILL_SIGN_IDENTITY:-}"
+if [[ -z "${SIGN_IDENTITY}" ]]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"StockPill Local Sign"'; then
+        SIGN_IDENTITY="StockPill Local Sign"
+    else
+        SIGN_IDENTITY="-"
+    fi
+fi
+
+echo "Signing ${APP_BUNDLE} with identity: ${SIGN_IDENTITY}..."
+codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
 echo "Done: ${APP_BUNDLE}"
 
 echo "Creating ${DMG_PATH}..."

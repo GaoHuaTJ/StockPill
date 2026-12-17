@@ -298,4 +298,36 @@ do {
     check(parsed["QQQ"]?.name == "QQQ (XYZ100)", "Hyperliquid QQQ display name")
 }
 
-print("All 11 StockPillCore test suites passed!")
+// 12. 长桥交易日历节假日判定与非交易日保留自选加密货币
+do {
+    let tdJSON = """
+    {
+      "code": 0,
+      "data": {
+        "trade_day": ["20261224", "20261228"],
+        "half_trade_day": ["20261224"]
+      }
+    }
+    """
+    let parsedDays = LongbridgeProvider.parseTradingDaysResponse(data: Data(tdJSON.utf8))
+    check(parsedDays == Set(["20261224", "20261228"]), "Longbridge trading-days parsed")
+
+    // 2026-12-25 周五圣诞节（美/港休市，若A股也不在交易日历内则全休市）
+    let cal = TradingDayCalendar(
+        cnTradeDays: ["20261224"],
+        hkTradeDays: ["20261224"],
+        usTradeDays: ["20261224"],
+        coveredDates: ["20261224", "20261225", "20261226"]
+    )
+    var nyCal = Calendar(identifier: .gregorian)
+    nyCal.timeZone = TimeZone(identifier: "America/New_York")!
+    let xmasMorning = nyCal.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 10, minute: 0))!
+    check(MarketHours.isAllMarketsClosed(at: xmasMorning, calendar: cal), "Holiday detected as all markets closed")
+
+    let userItems = WatchlistItem.defaults + [WatchlistItem(symbol: "BTC-USD", name: "比特币", market: .crypto)]
+    let holidayFiltered = MarketHours.filteredWatchlist(from: userItems, at: xmasMorning, calendar: cal)
+    check(holidayFiltered.count == 10, "Non-trading list (9) + user BTC-USD (1)")
+    check(holidayFiltered.contains(where: { $0.symbol == "BTC-USD" }), "User crypto preserved in non-trading mode")
+}
+
+print("All 12 StockPillCore test suites passed!")

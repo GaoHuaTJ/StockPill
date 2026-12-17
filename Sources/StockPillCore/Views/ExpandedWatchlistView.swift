@@ -53,6 +53,7 @@ public struct ExpandedWatchlistView: View {
             footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, isDarkSurface ? .dark : .light)
     }
 
     // MARK: - 顶部标题与快捷控制栏
@@ -175,7 +176,7 @@ public struct ExpandedWatchlistView: View {
 
     // MARK: - 搜索结果列表
     private var searchResultList: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 2) {
                 if isSearching && searchResults.isEmpty {
                     Text("正在搜索...")
@@ -240,8 +241,8 @@ public struct ExpandedWatchlistView: View {
 
     // MARK: - 自选股主列表（支持点击钉选、拖拽排序、悬停删除与 Google 四色流光）
     private var watchlistScrollView: some View {
-        ScrollView {
-            LazyVStack(spacing: 4) {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 4) {
                 ForEach(appState.visibleWatchlist) { item in
                     watchlistRow(item)
                         .onDrag {
@@ -270,7 +271,7 @@ public struct ExpandedWatchlistView: View {
         let isGlowActive = isPinned || isHovered
         let changePct = quote?.displayChangePercent ?? 0
         let changeVal = quote?.displayChange ?? 0
-        let quoteColor = quote != nil ? appState.color(for: changePct) : secondaryTextColor
+        let quoteColor = quote != nil ? appState.color(for: changePct, isDarkSurface: isDarkSurface) : secondaryTextColor
         let focusUnit = UnitPoint(x: isHovered ? rowHoverX : 0.5, y: 0.5)
 
         return HStack(spacing: 8) {

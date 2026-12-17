@@ -1,14 +1,54 @@
 import Foundation
+import os
 
 /// 市场交易时段与休市降频判定工具
 public enum MarketHours {
-    /// 判断 A 股当前交易状态（Asia/Shanghai，周一至周五 09:15-11:30、13:00-15:05）
-    public static func aShareSession(at date: Date = Date()) -> MarketSession {
+    private static let calendarDefaultsKey = "StockPill.longbridge.tradingCalendar"
+    private static let calendarStore = OSAllocatedUnfairLock<TradingDayCalendar?>(initialState: loadPersistedCalendar())
+
+    public static func setTradingCalendar(_ calendar: TradingDayCalendar?) {
+        calendarStore.withLock { $0 = calendar }
+        if let calendar, let data = try? JSONEncoder().encode(calendar) {
+            UserDefaults.standard.set(data, forKey: calendarDefaultsKey)
+        } else if calendar == nil {
+            UserDefaults.standard.removeObject(forKey: calendarDefaultsKey)
+        }
+    }
+
+    public static func currentTradingCalendar() -> TradingDayCalendar? {
+        calendarStore.withLock { $0 }
+    }
+
+    private static func loadPersistedCalendar() -> TradingDayCalendar? {
+        guard let data = UserDefaults.standard.data(forKey: calendarDefaultsKey) else { return nil }
+        return try? JSONDecoder().decode(TradingDayCalendar.self, from: data)
+    }
+
+    private static func yyyymmdd(from date: Date, timeZoneId: String) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZoneId) ?? .current
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d%02d%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// 判断 A 股当前交易状态（Asia/Shanghai，09:15-11:30、13:00-15:05；若已同步长桥交易日历则自动剔除节假日）
+    public static func aShareSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
 
-        let weekday = calendar.component(.weekday, from: date)
-        guard (2...6).contains(weekday) else { return .closed }
+        let cal = overrideCalendar ?? currentTradingCalendar()
+        if let cal, !cal.cnTradeDays.isEmpty {
+            let todayKey = yyyymmdd(from: date, timeZoneId: "Asia/Shanghai")
+            if cal.coveredDates.isEmpty || cal.coveredDates.contains(todayKey) {
+                guard cal.cnTradeDays.contains(todayKey) else { return .closed }
+            } else {
+                let weekday = calendar.component(.weekday, from: date)
+                guard (2...6).contains(weekday) else { return .closed }
+            }
+        } else {
+            let weekday = calendar.component(.weekday, from: date)
+            guard (2...6).contains(weekday) else { return .closed }
+        }
 
         let hour = calendar.component(.hour, from: date)
         let minute = calendar.component(.minute, from: date)
@@ -21,13 +61,24 @@ public enum MarketHours {
         return .closed
     }
 
-    /// 判断港股当前交易状态（Asia/Hong_Kong，周一至周五 09:30-12:00、13:00-16:00）
-    public static func hkSession(at date: Date = Date()) -> MarketSession {
+    /// 判断港股当前交易状态（Asia/Hong_Kong，09:30-12:00、13:00-16:00；若已同步长桥交易日历则自动剔除节假日）
+    public static func hkSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
 
-        let weekday = calendar.component(.weekday, from: date)
-        guard (2...6).contains(weekday) else { return .closed }
+        let cal = overrideCalendar ?? currentTradingCalendar()
+        if let cal, !cal.hkTradeDays.isEmpty {
+            let todayKey = yyyymmdd(from: date, timeZoneId: "Asia/Hong_Kong")
+            if cal.coveredDates.isEmpty || cal.coveredDates.contains(todayKey) {
+                guard cal.hkTradeDays.contains(todayKey) else { return .closed }
+            } else {
+                let weekday = calendar.component(.weekday, from: date)
+                guard (2...6).contains(weekday) else { return .closed }
+            }
+        } else {
+            let weekday = calendar.component(.weekday, from: date)
+            guard (2...6).contains(weekday) else { return .closed }
+        }
 
         let hour = calendar.component(.hour, from: date)
         let minute = calendar.component(.minute, from: date)
@@ -40,8 +91,8 @@ public enum MarketHours {
         return .closed
     }
 
-    /// 判断美股当前交易状态（America/New_York，含夜盘 20:00-03:50、盘前 04:00-09:30、盘中 09:30-16:00、盘后 16:00-20:00）
-    public static func usSession(at date: Date = Date()) -> MarketSession {
+    /// 判断美股当前交易状态（America/New_York，含夜盘/盘前/盘中/盘后；若已同步长桥交易日历则自动剔除美股节假日）
+    public static func usSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
 
@@ -49,6 +100,31 @@ public enum MarketHours {
         let hour = calendar.component(.hour, from: date)
         let minute = calendar.component(.minute, from: date)
         let minutes = hour * 60 + minute
+
+        let cal = overrideCalendar ?? currentTradingCalendar()
+        if let cal, !cal.usTradeDays.isEmpty {
+            let todayKey = yyyymmdd(from: date, timeZoneId: "America/New_York")
+            let tomorrowDate = calendar.date(byAdding: .day, value: 1, to: date) ?? date.addingTimeInterval(86400)
+            let tomorrowKey = yyyymmdd(from: tomorrowDate, timeZoneId: "America/New_York")
+            let isCovered = cal.coveredDates.isEmpty || (cal.coveredDates.contains(todayKey) && cal.coveredDates.contains(tomorrowKey))
+
+            if isCovered {
+                if minutes >= 20 * 60 {
+                    return cal.usTradeDays.contains(tomorrowKey) ? .overnight : .closed
+                }
+                guard cal.usTradeDays.contains(todayKey) else { return .closed }
+                if minutes < 3 * 60 + 55 {
+                    return .overnight
+                } else if minutes >= 4 * 60 && minutes < 9 * 60 + 30 {
+                    return .preMarket
+                } else if minutes >= 9 * 60 + 30 && minutes < 16 * 60 {
+                    return .regular
+                } else if minutes >= 16 * 60 && minutes < 20 * 60 {
+                    return .postMarket
+                }
+                return .closed
+            }
+        }
 
         // 周六全天休市
         if weekday == 7 { return .closed }
@@ -97,22 +173,27 @@ public enum MarketHours {
         return false
     }
 
-    /// 是否处于全市场休市（非交易日/周末：A 股、港股、美股均休市）
-    public static func isAllMarketsClosed(at date: Date = Date()) -> Bool {
-        aShareSession(at: date) == .closed &&
-        hkSession(at: date) == .closed &&
-        usSession(at: date) == .closed
+    /// 是否处于全市场休市（非交易日/周末/节假日：A 股、港股、美股均休市）
+    public static func isAllMarketsClosed(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> Bool {
+        aShareSession(at: date, calendar: overrideCalendar) == .closed &&
+        hkSession(at: date, calendar: overrideCalendar) == .closed &&
+        usSession(at: date, calendar: overrideCalendar) == .closed
     }
 
-    /// 按当前交易时段过滤展示标的（全市场休市切为 Hyperliquid 7×24 固定列表，交易日按活跃市场合并展示）
-    public static func filteredWatchlist(from items: [WatchlistItem], at date: Date = Date()) -> [WatchlistItem] {
-        if isAllMarketsClosed(at: date) {
-            return WatchlistItem.nonTradingWatchlist
+    /// 按当前交易时段过滤展示标的（全市场休市切为 Hyperliquid 7×24 固定列表并保留用户自选加密货币）
+    public static func filteredWatchlist(from items: [WatchlistItem], at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> [WatchlistItem] {
+        if isAllMarketsClosed(at: date, calendar: overrideCalendar) {
+            var list = WatchlistItem.nonTradingWatchlist
+            let existing = Set(list.map(\.symbol))
+            for item in items where item.isCryptoMarket && !existing.contains(item.symbol) {
+                list.append(item)
+            }
+            return list
         }
 
-        let aActive = aShareSession(at: date) != .closed
-        let hkActive = hkSession(at: date) != .closed
-        let uActive = usSession(at: date) != .closed
+        let aActive = aShareSession(at: date, calendar: overrideCalendar) != .closed
+        let hkActive = hkSession(at: date, calendar: overrideCalendar) != .closed
+        let uActive = usSession(at: date, calendar: overrideCalendar) != .closed
 
         let activeItems = items.filter { item in
             (item.isAShareMarket && aActive) ||
@@ -160,6 +241,8 @@ public actor QuoteService {
     private let yahoo: YahooProvider
     private let longbridge: LongbridgeProvider
     private let hyperliquid: HyperliquidProvider
+    private let createdAt = Date()
+    private var lastCalendarAttemptAt: Date?
 
     public init() {
         let session = Self.makeEphemeralSession()
@@ -182,12 +265,24 @@ public actor QuoteService {
         return URLSession(configuration: config)
     }
 
-    /// 拉取全部自选股最新行情（全市场休市切至 Hyperliquid 7×24，交易日自动按市场分流与主备兜底）
+    /// 拉取全部自选股最新行情（全市场休市切至 Hyperliquid 7×24 + 自选加密货币，交易日自动按市场分流与主备兜底）
     public func fetchAllQuotes(for items: [WatchlistItem], at date: Date = Date()) async -> [String: StockQuote] {
         guard !items.isEmpty else { return [:] }
 
+        // 后台异步按需同步长桥交易日历（24h 持久化缓存），绝不阻塞首屏行情加载
+        Task {
+            await self.refreshTradingCalendarIfNeeded(at: date)
+        }
+
         if MarketHours.isAllMarketsClosed(at: date) {
-            return await hyperliquid.fetchQuotes(for: items)
+            let cryptoItems = items.filter { $0.isCryptoMarket }
+            let hlItems = items.filter { !$0.isCryptoMarket }
+            async let hlTask = hyperliquid.fetchQuotes(for: hlItems)
+            async let cryptoTask = yahoo.fetchQuotes(for: cryptoItems)
+            let (hlRes, cryptoRes) = await (hlTask, cryptoTask)
+            var merged = hlRes
+            for (k, v) in cryptoRes { merged[k] = v }
+            return merged
         }
 
         let aShareItems = items.filter { $0.isAShareMarket }
@@ -206,6 +301,34 @@ public actor QuoteService {
         for (k, v) in usRes { merged[k] = v }
         for (k, v) in cryptoRes { merged[k] = v }
         return merged
+    }
+
+    private func refreshTradingCalendarIfNeeded(at date: Date) async {
+        // 避开冷启动前 12 秒窗口，确保首轮行情占满连接池快速展示
+        guard date.timeIntervalSince(createdAt) >= 12 else {
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd"
+        let todayUTC = formatter.string(from: date)
+
+        if let existing = MarketHours.currentTradingCalendar(),
+           date.timeIntervalSince(existing.fetchedAt) < 7 * 24 * 3600,
+           existing.coveredDates.isEmpty || existing.coveredDates.contains(todayUTC) {
+            return
+        }
+        if let lastAttempt = lastCalendarAttemptAt,
+           date.timeIntervalSince(lastAttempt) < 30 * 60 {
+            return
+        }
+        lastCalendarAttemptAt = date
+        if let fetched = await longbridge.fetchTradingDayCalendar(now: date) {
+            MarketHours.setTradingCalendar(fetched)
+        }
     }
 
     private func fetchHKWithFallback(_ items: [WatchlistItem]) async -> [String: StockQuote] {

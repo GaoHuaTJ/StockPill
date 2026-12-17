@@ -167,10 +167,15 @@ public final class FloatingPanelController {
         if isIsland {
             targetFrame = snapManager.dynamicIslandFrame(contentSize: contentSize, on: screen)
         } else {
-            let rawOrigin = NSPoint(
-                x: currentFrame.minX,
-                y: currentFrame.maxY - targetPanelSize.height
-            )
+            let isNearBottom = currentFrame.midY < screen.frame.midY
+            let wasHorizontallyCentered = abs(currentFrame.midX - screen.frame.midX) <= 18
+            let targetX = wasHorizontallyCentered
+                ? round(screen.frame.midX - targetPanelSize.width / 2)
+                : currentFrame.minX
+            let targetY = isNearBottom
+                ? currentFrame.minY
+                : (currentFrame.maxY - targetPanelSize.height)
+            let rawOrigin = NSPoint(x: targetX, y: targetY)
             let clamped = snapManager.clampedOrigin(rawOrigin, size: targetPanelSize, on: screen)
             targetFrame = NSRect(origin: clamped, size: targetPanelSize)
         }
@@ -272,19 +277,39 @@ public final class FloatingPanelController {
         appState.notchHeight = notch.height
     }
 
-    // MARK: - 拖拽移动与跨屏顶部吸附检测
+    // MARK: - 拖拽移动与跨屏顶部吸附检测（支持展开态起拖自动收起为胶囊）
     private func handleDrag(translation: CGSize) {
+        let currentMouse = NSEvent.mouseLocation
+        let screen = snapManager.screen(for: currentMouse) ?? currentScreen()
+        syncNotchInfo(for: screen)
+
+        // 若在展开状态下开始拖拽，立即收起为紧凑胶囊并居中吸附到鼠标下方，保证跟手不跳变
+        if appState.isExpanded {
+            appState.isExpanded = false
+            panel.allowKeyFocus = false
+            let isIsland = (appState.displayMode == .dynamicIsland)
+            let compactSize = Self.panelSize(
+                forContentSize: targetContentSize(isIsland: isIsland, expanded: false, screen: screen),
+                isIsland: isIsland
+            )
+            let recentered = NSPoint(
+                x: currentMouse.x - compactSize.width / 2,
+                y: currentMouse.y - compactSize.height / 2
+            )
+            let safeOrigin = snapManager.clampedToAllScreens(recentered, size: compactSize)
+            panel.setFrame(NSRect(origin: safeOrigin, size: compactSize), display: true)
+            dragStartScreenPoint = currentMouse
+            dragStartPanelOrigin = safeOrigin
+        }
+
         if dragStartScreenPoint == nil {
-            dragStartScreenPoint = NSEvent.mouseLocation
+            dragStartScreenPoint = currentMouse
             dragStartPanelOrigin = panel.frame.origin
         }
         guard let startMouse = dragStartScreenPoint, let startOrigin = dragStartPanelOrigin else { return }
 
-        let currentMouse = NSEvent.mouseLocation
         let dx = currentMouse.x - startMouse.x
         let dy = currentMouse.y - startMouse.y
-        let screen = snapManager.screen(for: currentMouse) ?? currentScreen()
-        syncNotchInfo(for: screen)
 
         let proposed = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
         let clamped = snapManager.clampedToAllScreens(proposed, size: panel.frame.size)
@@ -328,7 +353,12 @@ public final class FloatingPanelController {
                 forContentSize: targetContentSize(isIsland: false, expanded: appState.isExpanded, screen: screen),
                 isIsland: false
             )
-            let safeOrigin = snapManager.clampedOrigin(panel.frame.origin, size: pillSize, on: screen)
+            let safeOrigin: NSPoint
+            if snapManager.shouldSnapToBottomCenter(panelFrame: panel.frame, on: screen) {
+                safeOrigin = snapManager.bottomCenterOrigin(panelSize: pillSize, on: screen)
+            } else {
+                safeOrigin = snapManager.clampedOrigin(panel.frame.origin, size: pillSize, on: screen)
+            }
             let targetFrame = NSRect(origin: safeOrigin, size: pillSize)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18

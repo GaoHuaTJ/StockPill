@@ -1,6 +1,29 @@
 import Foundation
 
-/// 长桥 OpenAPI 行情数据源（支持美股盘前/盘中/盘后/夜盘全时段）
+/// 长桥市场交易日历缓存（YYYYMMDD，用于识别法定节假日休市）
+public struct TradingDayCalendar: Codable, Sendable, Equatable {
+    public let cnTradeDays: Set<String>
+    public let hkTradeDays: Set<String>
+    public let usTradeDays: Set<String>
+    public let fetchedAt: Date
+    public let coveredDates: Set<String>
+
+    public init(
+        cnTradeDays: Set<String>,
+        hkTradeDays: Set<String>,
+        usTradeDays: Set<String>,
+        fetchedAt: Date = Date(),
+        coveredDates: Set<String> = []
+    ) {
+        self.cnTradeDays = cnTradeDays
+        self.hkTradeDays = hkTradeDays
+        self.usTradeDays = usTradeDays
+        self.fetchedAt = fetchedAt
+        self.coveredDates = coveredDates
+    }
+}
+
+/// 长桥 OpenAPI 行情数据源（支持美股盘前/盘中/盘后/夜盘全时段及交易日历）
 public struct LongbridgeProvider: Sendable {
     private let session: URLSession
     private let oauthManager: LongbridgeOAuthManager
@@ -135,6 +158,90 @@ public struct LongbridgeProvider: Sendable {
             )
         }
         return result
+    }
+
+    /// 拉取 CN / HK / US 最近数日交易日历（POST /v1/quote/markets/trading-days）
+    public func fetchTradingDayCalendar(now: Date = Date()) async -> TradingDayCalendar? {
+        guard let auth = await oauthManager.validAccessToken(),
+              let url = URL(string: "\(auth.region.baseURL)/v1/quote/markets/trading-days") else {
+            return nil
+        }
+
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd"
+
+        let begDate = now.addingTimeInterval(-2 * 86400)
+        let endDate = now.addingTimeInterval(25 * 86400)
+        let begStr = formatter.string(from: begDate)
+        let endStr = formatter.string(from: endDate)
+
+        var covered: Set<String> = []
+        for offset in -2...25 {
+            covered.insert(formatter.string(from: now.addingTimeInterval(Double(offset) * 86400)))
+        }
+
+        async let cnDays = fetchMarketTradingDays(url: url, token: auth.token, market: "CN", begDay: begStr, endDay: endStr)
+        async let hkDays = fetchMarketTradingDays(url: url, token: auth.token, market: "HK", begDay: begStr, endDay: endStr)
+        async let usDays = fetchMarketTradingDays(url: url, token: auth.token, market: "US", begDay: begStr, endDay: endStr)
+
+        let (cn, hk, us) = await (cnDays, hkDays, usDays)
+        guard cn != nil || hk != nil || us != nil else { return nil }
+
+        return TradingDayCalendar(
+            cnTradeDays: cn ?? [],
+            hkTradeDays: hk ?? [],
+            usTradeDays: us ?? [],
+            fetchedAt: now,
+            coveredDates: covered
+        )
+    }
+
+    private func fetchMarketTradingDays(
+        url: URL,
+        token: String,
+        market: String,
+        begDay: String,
+        endDay: String
+    ) async -> Set<String>? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 6
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "market": market,
+            "beg_day": begDay,
+            "end_day": endDay
+        ])
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.parseTradingDaysResponse(data: data)
+        } catch {
+            return nil
+        }
+    }
+
+    /// 解析长桥 `/v1/quote/markets/trading-days` 响应（合并常规交易日与半日市）
+    public static func parseTradingDaysResponse(data: Data) -> Set<String>? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let payload = (json["data"] as? [String: Any]) ?? json
+        let fullDays = payload["trade_day"] as? [String]
+        let halfDays = payload["half_trade_day"] as? [String]
+        guard fullDays != nil || halfDays != nil else { return nil }
+
+        var combined = Set<String>()
+        if let fullDays { combined.formUnion(fullDays) }
+        if let halfDays { combined.formUnion(halfDays) }
+        return combined
     }
 
     private static func doubleValue(_ any: Any?) -> Double? {

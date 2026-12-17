@@ -28,7 +28,7 @@ public struct CompactTickerView: View {
             if let item = appState.activeItem {
                 let quote = appState.quotes[item.symbol]
                 let changePct = quote?.displayChangePercent ?? 0
-                let priceColor = quote != nil ? appState.color(for: changePct) : secondaryTextColor
+                let priceColor = quote != nil ? appState.color(for: changePct, isDarkSurface: isDarkSurface) : secondaryTextColor
 
                 Group {
                     if isNotchIsland {
@@ -55,6 +55,7 @@ public struct CompactTickerView: View {
         }
         .clipped()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, isDarkSurface ? .dark : .light)
     }
 
     /// 桌面胶囊 / 无刘海屏灵动岛的单行布局
