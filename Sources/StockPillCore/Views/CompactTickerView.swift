@@ -6,6 +6,8 @@ public struct CompactTickerView: View {
     @Bindable var appState: AppState
     let isDarkSurface: Bool
 
+    @State private var isBadgePulsing: Bool = false
+
     public init(appState: AppState, isDarkSurface: Bool) {
         self.appState = appState
         self.isDarkSurface = isDarkSurface
@@ -55,7 +57,33 @@ public struct CompactTickerView: View {
         }
         .clipped()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .shadow(
+            color: (appState.isLiquidGlassActive && appState.displayMode != .dynamicIsland && isDarkSurface)
+                ? Color.black.opacity(0.48)
+                : .clear,
+            radius: (appState.isLiquidGlassActive && appState.displayMode != .dynamicIsland && isDarkSurface) ? 1.6 : 0,
+            x: 0,
+            y: (appState.isLiquidGlassActive && appState.displayMode != .dynamicIsland && isDarkSurface) ? 0.5 : 0
+        )
         .environment(\.colorScheme, isDarkSurface ? .dark : .light)
+        .onChange(of: appState.tickToken) { _, _ in
+            triggerBadgePulse()
+        }
+    }
+
+    private func triggerBadgePulse() {
+        guard let symbol = appState.activeItem?.symbol,
+              let dir = appState.lastTickDirection[symbol],
+              dir != 0 else { return }
+        withAnimation(.easeOut(duration: 0.14)) {
+            isBadgePulsing = true
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(260))
+            withAnimation(.easeOut(duration: 0.24)) {
+                isBadgePulsing = false
+            }
+        }
     }
 
     /// 桌面胶囊 / 无刘海屏灵动岛的单行布局
@@ -156,11 +184,15 @@ public struct CompactTickerView: View {
         priceColor: Color,
         compactWing: Bool = false
     ) -> some View {
+        let tickDir = appState.lastTickDirection[item.symbol] ?? 0
+        let baseBadgeOpacity = isDarkSurface ? 0.18 : 0.14
+        let activeBadgeOpacity = isBadgePulsing ? (isDarkSurface ? 0.38 : 0.28) : baseBadgeOpacity
+
         HStack(spacing: compactWing ? 3 : 5) {
             Text(formatPrice(quote.displayPrice))
                 .font(.system(size: compactWing ? 11 : 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(primaryTextColor)
-                .contentTransition(.numericText())
+                .contentTransition(.numericText(countsDown: tickDir < 0))
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .allowsTightening(true)
@@ -170,9 +202,10 @@ public struct CompactTickerView: View {
                 .foregroundStyle(priceColor)
                 .padding(.horizontal, compactWing ? 3.5 : 5)
                 .padding(.vertical, 1.5)
-                .background(priceColor.opacity(isDarkSurface ? 0.16 : 0.12))
+                .background(priceColor.opacity(activeBadgeOpacity))
                 .clipShape(Capsule())
-                .contentTransition(.numericText())
+                .scaleEffect(isBadgePulsing ? 1.06 : 1.0)
+                .contentTransition(.numericText(countsDown: tickDir < 0))
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .allowsTightening(true)
@@ -180,11 +213,11 @@ public struct CompactTickerView: View {
     }
 
     private var primaryTextColor: Color {
-        isDarkSurface ? .white : .primary
+        isDarkSurface ? .white : Color.black.opacity(0.92)
     }
 
     private var secondaryTextColor: Color {
-        isDarkSurface ? Color.white.opacity(0.6) : .secondary
+        isDarkSurface ? Color.white.opacity(0.62) : Color.black.opacity(0.62)
     }
 
     private func shortDisplayName(for item: WatchlistItem, quote: StockQuote?) -> String {

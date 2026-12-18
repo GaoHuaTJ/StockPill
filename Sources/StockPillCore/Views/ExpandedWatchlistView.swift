@@ -13,7 +13,14 @@ public struct ExpandedWatchlistView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var draggingSymbol: String?
     @State private var hoveredSymbol: String?
+    @State private var hoveredToolbarId: String?
     @State private var rowHoverX: CGFloat = 0.5
+    @Namespace private var rowLensNamespace
+    @Namespace private var toolbarGlassNamespace
+
+    private var useLiquidGlass: Bool {
+        appState.isLiquidGlassActive && appState.displayMode != .dynamicIsland
+    }
 
     /// Google Gemini 经典四色（蓝 · 绿 · 黄 · 红）
     private static let googleGeminiColors: [Color] = [
@@ -52,8 +59,22 @@ public struct ExpandedWatchlistView: View {
 
             footerBar
         }
+        .shadow(
+            color: (useLiquidGlass && isDarkSurface)
+                ? Color.black.opacity(0.45)
+                : .clear,
+            radius: (useLiquidGlass && isDarkSurface) ? 1.5 : 0,
+            x: 0,
+            y: (useLiquidGlass && isDarkSurface) ? 0.5 : 0
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, isDarkSurface ? .dark : .light)
+        .onDisappear {
+            searchTask?.cancel()
+            searchTask = nil
+            searchResults = []
+            searchText = ""
+        }
     }
 
     // MARK: - 顶部标题与快捷控制栏
@@ -78,6 +99,50 @@ public struct ExpandedWatchlistView: View {
                 }
                 .help("点击此处收起列表")
 
+            headerToolbarButtons
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var headerToolbarButtons: some View {
+        if useLiquidGlass {
+            HStack(spacing: 4) {
+                liquidToolbarButton(
+                    id: "mode",
+                    systemName: appState.displayMode == .dynamicIsland ? "macwindow.on.rectangle" : "dock.rectangle",
+                    help: appState.displayMode == .dynamicIsland ? "切换为桌面胶囊" : "吸附为顶部灵动岛"
+                ) {
+                    appState.toggleDisplayMode()
+                }
+
+                liquidToolbarButton(
+                    id: "refresh",
+                    systemName: "arrow.clockwise",
+                    help: "立即刷新行情"
+                ) {
+                    Task { await appState.refreshNow() }
+                }
+
+                liquidToolbarButton(
+                    id: "settings",
+                    systemName: "gearshape",
+                    help: "偏好设置"
+                ) {
+                    appState.onOpenSettings?()
+                }
+
+                liquidToolbarButton(
+                    id: "collapse",
+                    systemName: "chevron.up",
+                    weight: .semibold,
+                    help: "收起"
+                ) {
+                    onCollapse()
+                }
+            }
+        } else {
             Button {
                 appState.toggleDisplayMode()
             } label: {
@@ -126,8 +191,51 @@ public struct ExpandedWatchlistView: View {
             .buttonStyle(.plain)
             .help("收起")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+    }
+
+    private func liquidToolbarButton(
+        id: String,
+        systemName: String,
+        weight: Font.Weight = .regular,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredToolbarId == id
+        return Button(action: action) {
+            ZStack {
+                if isHovered {
+                    Circle()
+                        .fill(isDarkSurface ? Color.white.opacity(0.16) : Color.black.opacity(0.09))
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    Color.white.opacity(isDarkSurface ? 0.35 : 0.65),
+                                    lineWidth: 0.75
+                                )
+                        )
+                        .matchedGeometryEffect(id: "toolbar.hover", in: toolbarGlassNamespace)
+                }
+
+                Image(systemName: systemName)
+                    .font(.system(size: 11.5, weight: weight))
+                    .foregroundStyle(isHovered ? primaryTextColor : secondaryTextColor)
+            }
+            .frame(width: 25, height: 25)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isHovered ? 1.08 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovered)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.74)) {
+                if hovering {
+                    hoveredToolbarId = id
+                } else if hoveredToolbarId == id {
+                    hoveredToolbarId = nil
+                }
+            }
+        }
+        .help(help)
     }
 
     // MARK: - 模糊搜索框
@@ -168,10 +276,27 @@ public struct ExpandedWatchlistView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(isDarkSurface ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .background(searchBarBackground)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+    }
+
+    @ViewBuilder
+    private var searchBarBackground: some View {
+        if useLiquidGlass {
+            Capsule()
+                .fill(isDarkSurface ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isDarkSurface ? Color.white.opacity(0.22) : Color.black.opacity(0.10),
+                            lineWidth: 0.65
+                        )
+                )
+        } else {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(isDarkSurface ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
+        }
     }
 
     // MARK: - 搜索结果列表
@@ -268,7 +393,7 @@ public struct ExpandedWatchlistView: View {
         let quote = appState.quotes[item.symbol]
         let isPinned = appState.pinnedSymbol == item.symbol
         let isHovered = hoveredSymbol == item.symbol
-        let isGlowActive = isPinned || isHovered
+        let isGlowActive = (isPinned || isHovered) && !appState.isLowPowerMode
         let changePct = quote?.displayChangePercent ?? 0
         let changeVal = quote?.displayChange ?? 0
         let quoteColor = quote != nil ? appState.color(for: changePct, isDarkSurface: isDarkSurface) : secondaryTextColor
@@ -308,14 +433,24 @@ public struct ExpandedWatchlistView: View {
                     .foregroundStyle(secondaryTextColor)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
+
+            if let history = appState.priceHistory[item.symbol], history.count >= 2 {
+                SparklineView(
+                    points: history,
+                    lineColor: quoteColor
+                )
+                .frame(width: 46, height: 18)
+                .padding(.trailing, 4)
+            }
 
             if let quote {
+                let tickDir = appState.lastTickDirection[item.symbol] ?? 0
                 VStack(alignment: .trailing, spacing: 1.5) {
                     Text(String(format: "%.2f", quote.displayPrice))
                         .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(primaryTextColor)
-                        .contentTransition(.numericText())
+                        .contentTransition(.numericText(countsDown: tickDir < 0))
 
                     HStack(spacing: 4) {
                         Text(formatSigned(changeVal))
@@ -323,7 +458,7 @@ public struct ExpandedWatchlistView: View {
                     }
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(quoteColor)
-                    .contentTransition(.numericText())
+                    .contentTransition(.numericText(countsDown: tickDir < 0))
                 }
             } else {
                 Text("--")
@@ -345,7 +480,56 @@ public struct ExpandedWatchlistView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(
+        .background(rowBackground(isPinned: isPinned, isHovered: isHovered, isGlowActive: isGlowActive, focusUnit: focusUnit))
+        .overlay(rowOverlay(isPinned: isPinned, isHovered: isHovered, isGlowActive: isGlowActive, focusUnit: focusUnit))
+        .scaleEffect(isHovered ? (useLiquidGlass ? 1.014 : 1.008) : 1.0)
+        .animation(
+            useLiquidGlass
+                ? .spring(response: 0.24, dampingFraction: 0.72)
+                : .easeOut(duration: 0.15),
+            value: isHovered
+        )
+        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isPinned)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                rowHoverX = max(0.08, min(0.92, location.x / 320.0))
+                if hoveredSymbol != item.symbol {
+                    if useLiquidGlass {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.76)) {
+                            hoveredSymbol = item.symbol
+                        }
+                    } else {
+                        hoveredSymbol = item.symbol
+                    }
+                }
+            case .ended:
+                if hoveredSymbol == item.symbol {
+                    if useLiquidGlass {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                            hoveredSymbol = nil
+                        }
+                    } else {
+                        hoveredSymbol = nil
+                    }
+                }
+            }
+        }
+        .onTapGesture {
+            appState.togglePin(item.symbol)
+        }
+    }
+
+    @ViewBuilder
+    private func rowBackground(
+        isPinned: Bool,
+        isHovered: Bool,
+        isGlowActive: Bool,
+        focusUnit: UnitPoint
+    ) -> some View {
+        if useLiquidGlass, #available(macOS 26.0, *) {
+            let rowShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             ZStack {
                 if isGlowActive {
                     GoogleFlowGlowView(
@@ -353,7 +537,55 @@ public struct ExpandedWatchlistView: View {
                         focusUnit: focusUnit,
                         isHovered: isHovered,
                         isPinned: isPinned,
-                        isAuraOnly: true
+                        isAuraOnly: true,
+                        cornerRadius: 10
+                    )
+                }
+
+                if isPinned && !isHovered {
+                    rowShape
+                        .fill(Color.accentColor.opacity(isDarkSurface ? 0.14 : 0.10))
+                        .glassEffect(.clear.tint(Color.accentColor.opacity(0.12)), in: rowShape)
+                }
+
+                // 滑移玻璃透镜（Travel Lens）：清澈光学透镜 + 顶部反光弧在列表行间平滑游走
+                if isHovered {
+                    ZStack {
+                        rowShape
+                            .fill(isDarkSurface ? Color.white.opacity(0.05) : Color.white.opacity(0.14))
+                            .glassEffect(
+                                isPinned
+                                    ? .clear.tint(Color.accentColor.opacity(0.16))
+                                    : .clear,
+                                in: rowShape
+                            )
+
+                        rowShape
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(isDarkSurface ? 0.45 : 0.78),
+                                        Color.white.opacity(isDarkSurface ? 0.08 : 0.18)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.8
+                            )
+                    }
+                    .matchedGeometryEffect(id: "liquidHoverLens", in: rowLensNamespace)
+                }
+            }
+        } else {
+            ZStack {
+                if isGlowActive {
+                    GoogleFlowGlowView(
+                        colors: Self.googleGeminiColors,
+                        focusUnit: focusUnit,
+                        isHovered: isHovered,
+                        isPinned: isPinned,
+                        isAuraOnly: true,
+                        cornerRadius: 8
                     )
                 }
 
@@ -362,39 +594,25 @@ public struct ExpandedWatchlistView: View {
                           ? Color(red: 0.26, green: 0.52, blue: 0.96).opacity(isDarkSurface ? 0.14 : 0.10)
                           : (isHovered ? (isDarkSurface ? Color.white.opacity(0.08) : Color.black.opacity(0.05)) : .clear))
             }
-        )
-        .overlay(
-            Group {
-                if isGlowActive {
-                    GoogleFlowGlowView(
-                        colors: Self.googleGeminiColors,
-                        focusUnit: focusUnit,
-                        isHovered: isHovered,
-                        isPinned: isPinned,
-                        isAuraOnly: false
-                    )
-                }
-            }
-        )
-        .scaleEffect(isHovered ? 1.008 : 1.0)
-        .animation(.easeOut(duration: 0.15), value: isHovered)
-        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isPinned)
-        .contentShape(Rectangle())
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                rowHoverX = max(0.08, min(0.92, location.x / 320.0))
-                if hoveredSymbol != item.symbol {
-                    hoveredSymbol = item.symbol
-                }
-            case .ended:
-                if hoveredSymbol == item.symbol {
-                    hoveredSymbol = nil
-                }
-            }
         }
-        .onTapGesture {
-            appState.togglePin(item.symbol)
+    }
+
+    @ViewBuilder
+    private func rowOverlay(
+        isPinned: Bool,
+        isHovered: Bool,
+        isGlowActive: Bool,
+        focusUnit: UnitPoint
+    ) -> some View {
+        if isGlowActive {
+            GoogleFlowGlowView(
+                colors: Self.googleGeminiColors,
+                focusUnit: focusUnit,
+                isHovered: isHovered,
+                isPinned: isPinned,
+                isAuraOnly: false,
+                cornerRadius: useLiquidGlass ? 10 : 8
+            )
         }
     }
 
@@ -445,13 +663,27 @@ public struct ExpandedWatchlistView: View {
                     .font(.system(size: 9))
                     .foregroundStyle(appState.longbridgeStatus == .expired ? .orange : secondaryTextColor)
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(isDarkSurface ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-            .clipShape(Capsule())
+            .background(statusBadgeBackground)
         }
         .buttonStyle(.plain)
         .help("点击打开设置管理长桥行情连接")
+    }
+
+    @ViewBuilder
+    private var statusBadgeBackground: some View {
+        if useLiquidGlass, #available(macOS 26.0, *) {
+            Capsule()
+                .fill(isDarkSurface ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(isDarkSurface ? 0.22 : 0.45), lineWidth: 0.6)
+                )
+        } else {
+            Capsule()
+                .fill(isDarkSurface ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+        }
     }
 
     private func triggerSearch(query: String) {
@@ -474,11 +706,11 @@ public struct ExpandedWatchlistView: View {
     }
 
     private var primaryTextColor: Color {
-        isDarkSurface ? .white : .primary
+        isDarkSurface ? .white : Color.black.opacity(0.92)
     }
 
     private var secondaryTextColor: Color {
-        isDarkSurface ? Color.white.opacity(0.55) : .secondary
+        isDarkSurface ? Color.white.opacity(0.58) : Color.black.opacity(0.60)
     }
 
     private func formatSigned(_ val: Double) -> String {
@@ -514,6 +746,74 @@ private struct WatchlistDropDelegate: DropDelegate {
     }
 }
 
+/// 极简原生迷你走势线（Sparkline）：基于近期采样点绘制平滑折线 + 底部微光渐变 + 末端亮点，零额外内存负担
+private struct SparklineView: View {
+    let points: [Double]
+    let lineColor: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let minVal = points.min() ?? 0
+            let maxVal = points.max() ?? 0
+            let span = maxVal - minVal
+            let insetY: CGFloat = 2.5
+            let usableH = max(1, h - insetY * 2)
+
+            let coords: [CGPoint] = points.enumerated().map { idx, val in
+                let x = points.count > 1 ? w * CGFloat(idx) / CGFloat(points.count - 1) : w / 2
+                let ratio: CGFloat = span > 1e-9 ? CGFloat((val - minVal) / span) : 0.5
+                let y = insetY + usableH * (1.0 - ratio)
+                return CGPoint(x: x, y: y)
+            }
+
+            ZStack {
+                // 底部极浅面积渐变
+                Path { path in
+                    guard let first = coords.first, let last = coords.last else { return }
+                    path.move(to: CGPoint(x: first.x, y: h))
+                    path.addLine(to: first)
+                    for pt in coords.dropFirst() {
+                        path.addLine(to: pt)
+                    }
+                    path.addLine(to: CGPoint(x: last.x, y: h))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [lineColor.opacity(0.24), lineColor.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+                // 主走势折线
+                Path { path in
+                    guard let first = coords.first else { return }
+                    path.move(to: first)
+                    for pt in coords.dropFirst() {
+                        path.addLine(to: pt)
+                    }
+                }
+                .stroke(
+                    lineColor.opacity(0.92),
+                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                )
+
+                // 末端最新价亮点
+                if let last = coords.last {
+                    Circle()
+                        .fill(lineColor)
+                        .frame(width: 3.2, height: 3.2)
+                        .position(last)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// 仅对当前悬停/选定行生效的 Google 四色流光视图（避免整表重绘，保持交互丝滑）
 private struct GoogleFlowGlowView: View {
     let colors: [Color]
@@ -521,6 +821,7 @@ private struct GoogleFlowGlowView: View {
     let isHovered: Bool
     let isPinned: Bool
     let isAuraOnly: Bool
+    var cornerRadius: CGFloat = 8
 
     @State private var startDate: Date = .now
 
@@ -530,7 +831,7 @@ private struct GoogleFlowGlowView: View {
             let angle = Angle.degrees(elapsed * 72.0)
 
             if isAuraOnly {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(
                         AngularGradient(
                             colors: colors,
@@ -542,7 +843,7 @@ private struct GoogleFlowGlowView: View {
                     .blur(radius: 4)
                     .opacity(isHovered ? 0.58 : 0.36)
             } else {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
                         AngularGradient(
                             colors: colors,

@@ -6,6 +6,17 @@ public enum MarketHours {
     private static let calendarDefaultsKey = "StockPill.longbridge.tradingCalendar"
     private static let calendarStore = OSAllocatedUnfairLock<TradingDayCalendar?>(initialState: loadPersistedCalendar())
 
+    /// 复用静态日历与时区实例，避免高频调用 MarketHours 产生大量短命临时对象
+    private static let shanghaiCalendar: Calendar = makeCalendar(timeZoneId: "Asia/Shanghai")
+    private static let hongKongCalendar: Calendar = makeCalendar(timeZoneId: "Asia/Hong_Kong")
+    private static let newYorkCalendar: Calendar = makeCalendar(timeZoneId: "America/New_York")
+
+    private static func makeCalendar(timeZoneId: String) -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: timeZoneId) ?? .current
+        return cal
+    }
+
     public static func setTradingCalendar(_ calendar: TradingDayCalendar?) {
         calendarStore.withLock { $0 = calendar }
         if let calendar, let data = try? JSONEncoder().encode(calendar) {
@@ -24,21 +35,21 @@ public enum MarketHours {
         return try? JSONDecoder().decode(TradingDayCalendar.self, from: data)
     }
 
-    private static func yyyymmdd(from date: Date, timeZoneId: String) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timeZoneId) ?? .current
+    private static func yyyymmdd(from date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d%02d%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        let y = c.year ?? 0
+        let m = c.month ?? 0
+        let d = c.day ?? 0
+        return "\(y)\(m < 10 ? "0" : "")\(m)\(d < 10 ? "0" : "")\(d)"
     }
 
     /// 判断 A 股当前交易状态（Asia/Shanghai，09:15-11:30、13:00-15:05；若已同步长桥交易日历则自动剔除节假日）
     public static func aShareSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let calendar = shanghaiCalendar
 
         let cal = overrideCalendar ?? currentTradingCalendar()
         if let cal, !cal.cnTradeDays.isEmpty {
-            let todayKey = yyyymmdd(from: date, timeZoneId: "Asia/Shanghai")
+            let todayKey = yyyymmdd(from: date, calendar: calendar)
             if cal.coveredDates.isEmpty || cal.coveredDates.contains(todayKey) {
                 guard cal.cnTradeDays.contains(todayKey) else { return .closed }
             } else {
@@ -63,12 +74,11 @@ public enum MarketHours {
 
     /// 判断港股当前交易状态（Asia/Hong_Kong，09:30-12:00、13:00-16:00；若已同步长桥交易日历则自动剔除节假日）
     public static func hkSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Hong_Kong") ?? .current
+        let calendar = hongKongCalendar
 
         let cal = overrideCalendar ?? currentTradingCalendar()
         if let cal, !cal.hkTradeDays.isEmpty {
-            let todayKey = yyyymmdd(from: date, timeZoneId: "Asia/Hong_Kong")
+            let todayKey = yyyymmdd(from: date, calendar: calendar)
             if cal.coveredDates.isEmpty || cal.coveredDates.contains(todayKey) {
                 guard cal.hkTradeDays.contains(todayKey) else { return .closed }
             } else {
@@ -93,8 +103,7 @@ public enum MarketHours {
 
     /// 判断美股当前交易状态（America/New_York，含夜盘/盘前/盘中/盘后；若已同步长桥交易日历则自动剔除美股节假日）
     public static func usSession(at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> MarketSession {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
+        let calendar = newYorkCalendar
 
         let weekday = calendar.component(.weekday, from: date)
         let hour = calendar.component(.hour, from: date)
@@ -103,9 +112,9 @@ public enum MarketHours {
 
         let cal = overrideCalendar ?? currentTradingCalendar()
         if let cal, !cal.usTradeDays.isEmpty {
-            let todayKey = yyyymmdd(from: date, timeZoneId: "America/New_York")
+            let todayKey = yyyymmdd(from: date, calendar: calendar)
             let tomorrowDate = calendar.date(byAdding: .day, value: 1, to: date) ?? date.addingTimeInterval(86400)
-            let tomorrowKey = yyyymmdd(from: tomorrowDate, timeZoneId: "America/New_York")
+            let tomorrowKey = yyyymmdd(from: tomorrowDate, calendar: calendar)
             let isCovered = cal.coveredDates.isEmpty || (cal.coveredDates.contains(todayKey) && cal.coveredDates.contains(tomorrowKey))
 
             if isCovered {
@@ -182,7 +191,11 @@ public enum MarketHours {
 
     /// 按当前交易时段过滤展示标的（全市场休市切为 Hyperliquid 7×24 固定列表并保留用户自选加密货币）
     public static func filteredWatchlist(from items: [WatchlistItem], at date: Date = Date(), calendar overrideCalendar: TradingDayCalendar? = nil) -> [WatchlistItem] {
-        if isAllMarketsClosed(at: date, calendar: overrideCalendar) {
+        let aActive = aShareSession(at: date, calendar: overrideCalendar) != .closed
+        let hkActive = hkSession(at: date, calendar: overrideCalendar) != .closed
+        let uActive = usSession(at: date, calendar: overrideCalendar) != .closed
+
+        if !aActive && !hkActive && !uActive {
             var list = WatchlistItem.nonTradingWatchlist
             let existing = Set(list.map(\.symbol))
             for item in items where item.isCryptoMarket && !existing.contains(item.symbol) {
@@ -190,10 +203,6 @@ public enum MarketHours {
             }
             return list
         }
-
-        let aActive = aShareSession(at: date, calendar: overrideCalendar) != .closed
-        let hkActive = hkSession(at: date, calendar: overrideCalendar) != .closed
-        let uActive = usSession(at: date, calendar: overrideCalendar) != .closed
 
         let activeItems = items.filter { item in
             (item.isAShareMarket && aActive) ||

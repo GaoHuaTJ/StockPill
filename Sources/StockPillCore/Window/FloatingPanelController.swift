@@ -21,8 +21,20 @@ public final class FloatingPanelController {
     private var settingsWindow: NSWindow?
     private var settingsWindowDelegate: SettingsWindowCloseDelegate?
     private var screenObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
+    private var activeAppObserver: NSObjectProtocol?
+    private var backdropClickMonitor: Any?
+    private var backdropSampleTask: Task<Void, Never>?
+    private var isSystemSleeping: Bool = false
+    private var lastBackdropSampleAt: Date = .distantPast
     private var dragStartScreenPoint: NSPoint?
     private var dragStartPanelOrigin: NSPoint?
+    /// 拖拽末端速度追踪（用于底部中央吸附的惯性预测）
+    private var lastDragSamplePoint: NSPoint?
+    private var lastDragSampleTime: TimeInterval = 0
+    private var dragVelocity: CGVector = .zero
+    /// 记录桌面胶囊展开前的精确 frame，确保收缩时 100% 原路归位不发生被动移位
+    private var preExpandPanelFrame: NSRect?
     private var outsideClickMonitor: Any?
     private var localEscapeMonitor: Any?
 
@@ -55,6 +67,8 @@ public final class FloatingPanelController {
         bindCallbacks()
         installRootView()
         observeScreenChanges()
+        scheduleBackdropSample(delayMs: 120)
+        syncBackdropMonitors()
     }
 
     private func observeScreenChanges() {
@@ -65,6 +79,100 @@ public final class FloatingPanelController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.reconcileScreenBounds()
+                self?.scheduleBackdropSample(delayMs: 180)
+            }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                // 切桌面空间动画落稳后单帧采样胶囊背后实际画面明暗
+                self?.scheduleBackdropSample(delayMs: 220)
+            }
+        }
+        activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            // 忽略 StockPill 自身激活（如展开列表/打开设置）引起的无效采样
+            if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+               app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.scheduleBackdropSample(delayMs: 180)
+            }
+        }
+    }
+
+    /// 事件驱动单帧采样胶囊背后画面明暗（防抖合并 + 休眠静默，抓完即释放，零后台定时轮询）
+    private func scheduleBackdropSample(delayMs: UInt64 = 150, respectCooldown: Bool = false) {
+        guard appState.appearanceMode == .autoWallpaper,
+              appState.displayMode != .dynamicIsland,
+              appState.isVisible,
+              !isSystemSleeping else { return }
+
+        if respectCooldown && Date().timeIntervalSince(lastBackdropSampleAt) < 0.8 {
+            return
+        }
+
+        backdropSampleTask?.cancel()
+        backdropSampleTask = Task { @MainActor [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard self.appState.appearanceMode == .autoWallpaper,
+                  self.appState.displayMode != .dynamicIsland,
+                  self.appState.isVisible,
+                  !self.isSystemSleeping else { return }
+
+            self.lastBackdropSampleAt = Date()
+            let screen = self.panel.screen ?? self.currentScreen()
+            let result = await WallpaperBrightnessDetector.sampleBackdrop(for: self.panel.frame, on: screen)
+            guard !Task.isCancelled else { return }
+
+            if let result {
+                let pct = Int((result.luminance * 100).rounded())
+                let newIsLight = WallpaperBrightnessDetector.resolveIsLight(
+                    luminance: result.luminance,
+                    previouslyLight: self.appState.isWallpaperLight
+                )
+                self.appState.backdropSampleStatus = "\(result.note) · 亮度 \(pct)% → \(newIsLight ? "浅色" : "深色")"
+                if self.appState.isWallpaperLight != newIsLight {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        self.appState.isWallpaperLight = newIsLight
+                    }
+                }
+            }
+        }
+    }
+
+    /// 按需启停全局点击轻监听（仅在“跟随背景”且非休眠/非隐藏时启用，用于感知浏览器切标签等交互；静止时零唤醒）
+    private func syncBackdropMonitors() {
+        let shouldMonitor = appState.appearanceMode == .autoWallpaper
+            && appState.displayMode != .dynamicIsland
+            && appState.isVisible
+            && !isSystemSleeping
+
+        if shouldMonitor {
+            if backdropClickMonitor == nil {
+                backdropClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.dragStartScreenPoint == nil else { return }
+                        self.scheduleBackdropSample(delayMs: 400, respectCooldown: true)
+                    }
+                }
+            }
+        } else {
+            backdropSampleTask?.cancel()
+            backdropSampleTask = nil
+            if let monitor = backdropClickMonitor {
+                NSEvent.removeMonitor(monitor)
+                backdropClickMonitor = nil
             }
         }
     }
@@ -85,6 +193,8 @@ public final class FloatingPanelController {
             let safeOrigin = snapManager.clampedOrigin(panel.frame.origin, size: panelSize, on: matchedScreen)
             panel.setFrame(NSRect(origin: safeOrigin, size: panelSize), display: true)
             snapManager.saveFloatingOrigin(safeOrigin)
+            // 拖拽落位后采样新位置背后的真实画面明暗
+            scheduleBackdropSample(delayMs: 220)
         }
     }
 
@@ -100,8 +210,11 @@ public final class FloatingPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .screenSaver
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        // 使用 .statusBar 层级（避免 .screenSaver 高于 Dock 空间合成层导致普通多桌面切换闪烁重排）
+        panel.level = .statusBar
+        // 加入 .stationary + animationBehavior = .none，尽量保持切换普通桌面空间时固定在表层
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.animationBehavior = .none
         panel.isMovableByWindowBackground = false
         panel.hidesOnDeactivate = false
     }
@@ -109,13 +222,36 @@ public final class FloatingPanelController {
     private func bindCallbacks() {
         appState.onDisplayModeChanged = { [weak self] mode in
             self?.transitionToMode(mode)
+            self?.syncBackdropMonitors()
+            if mode == .floatingPill {
+                self?.scheduleBackdropSample(delayMs: 300)
+            }
+        }
+        appState.onAppearanceModeChanged = { [weak self] mode in
+            guard let self else { return }
+            self.syncBackdropMonitors()
+            guard mode == .autoWallpaper else { return }
+            if !WallpaperBrightnessDetector.hasScreenCapturePermission {
+                WallpaperBrightnessDetector.requestScreenCapturePermission()
+            }
+            self.scheduleBackdropSample(delayMs: 80)
         }
         appState.onVisibilityChanged = { [weak self] visible in
             guard let self else { return }
             if visible {
                 self.panel.orderFrontRegardless()
+                self.scheduleBackdropSample(delayMs: 120)
             } else {
                 self.panel.orderOut(nil)
+            }
+            self.syncBackdropMonitors()
+        }
+        appState.onSystemSleepChanged = { [weak self] sleeping in
+            guard let self else { return }
+            self.isSystemSleeping = sleeping
+            self.syncBackdropMonitors()
+            if !sleeping {
+                self.scheduleBackdropSample(delayMs: 300)
             }
         }
         appState.onOpenSettings = { [weak self] in
@@ -165,8 +301,10 @@ public final class FloatingPanelController {
 
         let targetFrame: NSRect
         if isIsland {
+            preExpandPanelFrame = nil
             targetFrame = snapManager.dynamicIslandFrame(contentSize: contentSize, on: screen)
-        } else {
+        } else if expanded {
+            preExpandPanelFrame = currentFrame
             let isNearBottom = currentFrame.midY < screen.frame.midY
             let wasHorizontallyCentered = abs(currentFrame.midX - screen.frame.midX) <= 18
             let targetX = wasHorizontallyCentered
@@ -178,11 +316,32 @@ public final class FloatingPanelController {
             let rawOrigin = NSPoint(x: targetX, y: targetY)
             let clamped = snapManager.clampedOrigin(rawOrigin, size: targetPanelSize, on: screen)
             targetFrame = NSRect(origin: clamped, size: targetPanelSize)
+        } else {
+            // 收缩时优先精确回到展开前记录的原始位置，彻底避免“向上展开却向下/向上错位收缩”
+            if let savedFrame = preExpandPanelFrame {
+                let clamped = snapManager.clampedOrigin(savedFrame.origin, size: targetPanelSize, on: screen)
+                targetFrame = NSRect(origin: clamped, size: targetPanelSize)
+                preExpandPanelFrame = nil
+            } else {
+                let isNearBottom = currentFrame.midY < screen.frame.midY
+                let wasHorizontallyCentered = abs(currentFrame.midX - screen.frame.midX) <= 18
+                let targetX = wasHorizontallyCentered
+                    ? round(screen.frame.midX - targetPanelSize.width / 2)
+                    : currentFrame.minX
+                let targetY = isNearBottom
+                    ? currentFrame.minY
+                    : (currentFrame.maxY - targetPanelSize.height)
+                let clamped = snapManager.clampedOrigin(NSPoint(x: targetX, y: targetY), size: targetPanelSize, on: screen)
+                targetFrame = NSRect(origin: clamped, size: targetPanelSize)
+            }
         }
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.24
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            // 刘海态与桌面胶囊统一采用从容丝滑的展开/收缩曲线
+            ctx.duration = expanded ? 0.38 : 0.32
+            ctx.timingFunction = expanded
+                ? CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+                : CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.20, 1.0)
             panel.animator().setFrame(targetFrame, display: true)
         }
 
@@ -192,6 +351,7 @@ public final class FloatingPanelController {
             installCollapseMonitors()
         } else {
             removeCollapseMonitors()
+            appState.pruneInactiveQuoteCaches()
         }
     }
 
@@ -249,8 +409,8 @@ public final class FloatingPanelController {
         }
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.26
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            ctx.duration = 0.28
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
             panel.animator().setFrame(targetFrame, display: true)
         }
     }
@@ -285,6 +445,7 @@ public final class FloatingPanelController {
 
         // 若在展开状态下开始拖拽，立即收起为紧凑胶囊并居中吸附到鼠标下方，保证跟手不跳变
         if appState.isExpanded {
+            preExpandPanelFrame = nil
             appState.isExpanded = false
             panel.allowKeyFocus = false
             let isIsland = (appState.displayMode == .dynamicIsland)
@@ -302,9 +463,27 @@ public final class FloatingPanelController {
             dragStartPanelOrigin = safeOrigin
         }
 
+        let nowTime = ProcessInfo.processInfo.systemUptime
         if dragStartScreenPoint == nil {
             dragStartScreenPoint = currentMouse
             dragStartPanelOrigin = panel.frame.origin
+            lastDragSamplePoint = currentMouse
+            lastDragSampleTime = nowTime
+            dragVelocity = .zero
+        } else if let prevPoint = lastDragSamplePoint {
+            let dt = nowTime - lastDragSampleTime
+            if dt >= 0.006 {
+                let instVx = (currentMouse.x - prevPoint.x) / dt
+                let instVy = (currentMouse.y - prevPoint.y) / dt
+                // 指数平滑滤波，既灵敏跟手又过滤单帧鼠标抖动
+                let alpha: CGFloat = 0.45
+                dragVelocity = CGVector(
+                    dx: dragVelocity.dx * (1 - alpha) + instVx * alpha,
+                    dy: dragVelocity.dy * (1 - alpha) + instVy * alpha
+                )
+                lastDragSamplePoint = currentMouse
+                lastDragSampleTime = nowTime
+            }
         }
         guard let startMouse = dragStartScreenPoint, let startOrigin = dragStartPanelOrigin else { return }
 
@@ -337,8 +516,14 @@ public final class FloatingPanelController {
     }
 
     private func handleDragEnd() {
+        let nowTime = ProcessInfo.processInfo.systemUptime
+        // 若松手前已停顿超过 120ms，认为用户主动悬停轻放，清空惯性速度避免误吸
+        let releaseVelocity: CGVector = (nowTime - lastDragSampleTime <= 0.12) ? dragVelocity : .zero
+
         dragStartScreenPoint = nil
         dragStartPanelOrigin = nil
+        lastDragSamplePoint = nil
+        dragVelocity = .zero
 
         let mouse = NSEvent.mouseLocation
         let screen = snapManager.screen(for: mouse) ?? currentScreen()
@@ -346,6 +531,7 @@ public final class FloatingPanelController {
 
         if snapManager.shouldSnapToIsland(panelFrame: panel.frame, on: screen) {
             appState.displayMode = .dynamicIsland
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             transitionToMode(.dynamicIsland, on: screen)
         } else {
             appState.displayMode = .floatingPill
@@ -354,18 +540,28 @@ public final class FloatingPanelController {
                 isIsland: false
             )
             let safeOrigin: NSPoint
-            if snapManager.shouldSnapToBottomCenter(panelFrame: panel.frame, on: screen) {
+            let snappedBottom: Bool
+            if snapManager.shouldSnapToBottomCenter(panelFrame: panel.frame, velocity: releaseVelocity, on: screen) {
                 safeOrigin = snapManager.bottomCenterOrigin(panelSize: pillSize, on: screen)
+                snappedBottom = true
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             } else {
                 safeOrigin = snapManager.clampedOrigin(panel.frame.origin, size: pillSize, on: screen)
+                snappedBottom = false
             }
             let targetFrame = NSRect(origin: safeOrigin, size: pillSize)
+            let moveDistance = hypot(safeOrigin.x - panel.frame.origin.x, safeOrigin.y - panel.frame.origin.y)
+            let duration = snappedBottom ? min(0.34, max(0.22, 0.20 + Double(moveDistance) / 1400.0)) : 0.18
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.duration = duration
+                ctx.timingFunction = snappedBottom
+                    ? CAMediaTimingFunction(controlPoints: 0.18, 1.0, 0.32, 1.0)
+                    : CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(targetFrame, display: true)
             }
             snapManager.saveFloatingOrigin(safeOrigin)
+            // 拖拽落位后采样新位置背后的真实画面明暗
+            scheduleBackdropSample(delayMs: 220)
         }
     }
 
@@ -382,7 +578,7 @@ public final class FloatingPanelController {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 390, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 390, height: 525),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false

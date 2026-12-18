@@ -17,8 +17,8 @@ public final class DockSnapManager {
     public let snapThreshold: CGFloat = 24
     /// 灵动岛向下拖拽多少 pt 脱离吸附还原为桌面胶囊
     public let detachThreshold: CGFloat = 32
-    /// 胶囊/灵动岛外围透明留白（给阴影与悬浮流光留出渲染空间，避免被 NSPanel 裁成方角）
-    public static let outerGlowPadding: CGFloat = 12
+    /// 胶囊/灵动岛外围透明留白（给阴影与悬浮流光留出充足衰减空间，彻底避免被 NSPanel 裁成矩形阴影）
+    public static let outerGlowPadding: CGFloat = 18
 
     private let lastOriginXKey = "StockPill.lastFloatingOriginX"
     private let lastOriginYKey = "StockPill.lastFloatingOriginY"
@@ -123,12 +123,45 @@ public final class DockSnapManager {
         return distanceToTop >= detachThreshold
     }
 
-    /// 判断当前窗口是否拖到目标屏幕下边缘靠中间区域（支持内置与外接显示器）
-    public func shouldSnapToBottomCenter(panelFrame: NSRect, on screen: NSScreen) -> Bool {
+    /// 判断当前窗口是否应当吸附到目标屏幕下边缘中央（结合静态距离 + 拖拽末端速度惯性预测 + 向上脱离防误吸）
+    /// - Parameters:
+    ///   - panelFrame: 松手时窗口当前 frame
+    ///   - velocity: 拖拽末端速度（pt/s，AppKit 坐标系：向上为正、向下为负）
+    ///   - screen: 目标显示器
+    public func shouldSnapToBottomCenter(
+        panelFrame: NSRect,
+        velocity: CGVector = .zero,
+        on screen: NSScreen
+    ) -> Bool {
         let visualBottom = panelFrame.minY + Self.outerGlowPadding
         let distanceToBottom = visualBottom - screen.visibleFrame.minY
-        let horizontalTolerance = max(140, screen.frame.width * 0.16)
-        return distanceToBottom <= 48 && abs(panelFrame.midX - screen.frame.midX) <= horizontalTolerance
+        let horizontalTolerance = max(160, screen.frame.width * 0.18)
+
+        // 若用户明显向上拖离底部，避免粘手误吸
+        if velocity.dy > 80 {
+            return false
+        }
+
+        // 1. 静态磁吸区：距离底部 68pt 内且处于水平中央区域
+        if distanceToBottom <= 68 && abs(panelFrame.midX - screen.frame.midX) <= horizontalTolerance {
+            return true
+        }
+
+        // 2. 动态惯性预测区：从正上方 / 左上方 / 右上方朝底部中央拖或轻甩时，结合速度预测落点
+        let maxDynamicCatchDistance = max(180, screen.visibleFrame.height * 0.24)
+        if velocity.dy < -80 && distanceToBottom <= maxDynamicCatchDistance {
+            let projectedDx = max(-220, min(220, velocity.dx * 0.16))
+            let projectedDy = max(-190, velocity.dy * 0.18) // 负值表示向下延伸
+            let projectedMidX = panelFrame.midX + projectedDx
+            let projectedDistanceToBottom = distanceToBottom + projectedDy
+            let dynamicHorizontalTolerance = horizontalTolerance * 1.18
+
+            if projectedDistanceToBottom <= 72 && abs(projectedMidX - screen.frame.midX) <= dynamicHorizontalTolerance {
+                return true
+            }
+        }
+
+        return false
     }
 
     /// 计算吸附到目标屏幕下边缘中央时的 Panel 原点（保持 14pt 视觉呼吸间距）

@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panelController: FloatingPanelController!
     private var statusItem: NSStatusItem?
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var powerStateObserver: NSObjectProtocol?
 
     static func main() {
         // 单实例防重复启动
@@ -43,6 +45,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wsCenter.removeObserver(observer)
         }
         workspaceObservers.removeAll()
+
+        let distCenter = DistributedNotificationCenter.default()
+        for observer in distributedObservers {
+            distCenter.removeObserver(observer)
+        }
+        distributedObservers.removeAll()
+
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+            self.powerStateObserver = nil
+        }
+
         appState?.stopServices()
     }
 
@@ -72,6 +86,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             workspaceObservers.append(obs)
+        }
+
+        // 监听系统锁屏/解锁，锁屏瞬间立刻暂停轮询与轮播，省电零唤醒
+        let distCenter = DistributedNotificationCenter.default()
+        let lockObs = distCenter.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.appState.setScreenLocked(true)
+            }
+        }
+        let unlockObs = distCenter.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.appState.setScreenLocked(false)
+            }
+        }
+        distributedObservers.append(contentsOf: [lockObs, unlockObs])
+
+        // 监听 macOS 低电量模式切换，自动降频并暂停非必要流光动画
+        appState.setLowPowerMode(ProcessInfo.processInfo.isLowPowerModeEnabled)
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            Task { @MainActor [weak self] in
+                self?.appState.setLowPowerMode(lowPower)
+            }
         }
     }
 
@@ -103,6 +152,13 @@ extension AppDelegate: NSMenuDelegate {
         modeItem.target = self
         menu.addItem(modeItem)
 
+        if AppState.supportsNativeLiquidGlass && appState.displayMode != .dynamicIsland {
+            let glassTitle = (appState.glassStyle == .liquidGlass) ? "玻璃风格：液态玻璃（点此切回经典）" : "玻璃风格：经典毛玻璃（点此切换液态）"
+            let glassItem = NSMenuItem(title: glassTitle, action: #selector(toggleGlassStyle), keyEquivalent: "")
+            glassItem.target = self
+            menu.addItem(glassItem)
+        }
+
         let refreshItem = NSMenuItem(title: "立即刷新行情", action: #selector(refreshQuotes), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
@@ -126,6 +182,10 @@ extension AppDelegate: NSMenuDelegate {
 
     @objc private func toggleDisplayMode() {
         appState.toggleDisplayMode()
+    }
+
+    @objc private func toggleGlassStyle() {
+        appState.toggleGlassStyle()
     }
 
     @objc private func refreshQuotes() {
