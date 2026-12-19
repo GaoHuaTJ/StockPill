@@ -16,7 +16,10 @@ let package = Package(
     targets: [
         .target(
             name: "StockPillCore",
-            path: "Sources/StockPillCore"
+            path: "Sources/StockPillCore",
+            resources: [
+                .copy("Resources/StockLogos")
+            ]
         ),
         .executableTarget(
             name: "StockPill",

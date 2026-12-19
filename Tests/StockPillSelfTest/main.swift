@@ -330,4 +330,19 @@ do {
     check(holidayFiltered.contains(where: { $0.symbol == "BTC-USD" }), "User crypto preserved in non-trading mode")
 }
 
-print("All 12 StockPillCore test suites passed!")
+// 13. 预置官方 Logo 加载、归一化映射与 SPCX 矢量保护验证
+do {
+    check(LogoService.canonicalKey(for: "BTC-USD") == "BTC", "BTC-USD canonicalizes to BTC")
+    check(LogoService.canonicalKey(for: "XYZ100") == "QQQ", "XYZ100 canonicalizes to QQQ")
+    check(LogoService.isSpaceXVectorLogo(symbol: "SPCX"), "SPCX uses dedicated SpaceX vector badge")
+
+    let service = MainActor.assumeIsolated { LogoService.shared }
+    for key in ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "META", "TSLA", "QQQ", "BTC", "ETH", "SOL"] {
+        let img = MainActor.assumeIsolated { service.cachedImage(for: key) }
+        check(img != nil, "Bundled preset logo loaded for \(key)")
+    }
+    let spcxImg = MainActor.assumeIsolated { service.cachedImage(for: "SPCX") }
+    check(spcxImg == nil, "SPCX does not return bitmap logo")
+}
+
+print("All 13 StockPillCore test suites passed!")

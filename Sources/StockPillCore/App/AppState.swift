@@ -272,6 +272,11 @@ public final class AppState {
         return false
     }
 
+    /// 是否因隐藏、系统休眠或锁屏处于暂停省电状态（供局部动效同步停帧）
+    public var isPowerPaused: Bool {
+        !isVisible || isSystemSleeping || isScreenLocked
+    }
+
     /// 是否实际启用原生液态玻璃渲染（用户选择液态玻璃且系统为 macOS 26+）
     public var isLiquidGlassActive: Bool {
         glassStyle == .liquidGlass && Self.supportsNativeLiquidGlass
@@ -347,6 +352,7 @@ public final class AppState {
         isServicesStarted = true
         startNetworkMonitor()
         syncServiceTasks()
+        LogoService.shared.prefetchAll(for: visibleWatchlist)
     }
 
     public func stopServices() {
@@ -558,6 +564,7 @@ public final class AppState {
         )
         guard !watchlist.contains(where: { $0.symbol == item.symbol }) else { return }
         watchlist.append(item)
+        LogoService.shared.prefetchIfNeeded(for: item)
         Task { await refreshNow() }
     }
 

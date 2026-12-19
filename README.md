@@ -65,11 +65,13 @@ https://github.com/GaoHuaTJ/StockPill/releases/download/v1.0-media/stockpill-int
 
 ### 3. 极致紧凑的信息展示与动效交互
 - **常态（收起态）**：
-  - 极致紧凑的单股胶囊，SF Pro + `.monospacedDigit()` 等宽数字对齐 + **方向感知数字滚动**（涨上滚/跌下滚）+ 价格跳动涨跌幅微胶囊呼吸脉冲；
+  - 极致紧凑的单股胶囊，左侧内置 **公司圆形官方 Logo + 外圈发光顺时针蓄力圆弧**（上涨薄荷绿 / 下跌暖红 / 平盘冰青微光，随轮播周期从 12 点钟方向顺时针画满，切股轻盈弹入，悬停/钉选/低电量自动停帧省电）；
+  - SF Pro + `.monospacedDigit()` 等宽数字对齐 + **方向感知数字滚动**（涨上滚/跌下滚）+ 价格跳动涨跌幅微胶囊呼吸脉冲；
   - 支持自动轮播（垂直翻页过渡动画 + 底部极细 **1px 轮播微进度条**，可开关）、鼠标滚轮切股、**悬停自动暂停轮播**；
   - **鼠标悬停多彩流光**：悬停时呈现 Google AI 模式风格的环绕炫彩渐变流光、低速自转与内部聚光高光反馈。
 - **展开态**：
   - 点击胶囊以类弹簧阻尼曲线平滑展开完整自选股列表，点击顶部标题栏空白处、外部桌面或按 `Esc` 键自动收起；
+  - **官方圆形 Logo & 自动缓存**：内置七姐妹 / QQQ / 主流加密货币 11 枚高清官方 Logo（`SPCX` 专属深空蓝渐变圆形 `X` 矢量徽标），新增美股自选时自动后台从免费公开源拉取并缩放存为 `108×108` PNG 本地去重缓存，无图 A 股/港股自动使用品牌色首字圆标兜底；当前轮播高亮行附带静态微光外环；
   - **原生迷你走势线（Sparkline）**：每行自选股内置纯 SwiftUI `Path` 绘制的近期走势折线、渐变底纹与最新价微亮点（单股上限 40 点，总内存不足 10 KB）；
   - **模糊搜索添加**：支持按证券代码、中文名称、拼音首字母搜索，按回车可直接添加第一条匹配标的；
   - **灵活管理**：支持点击锁定钉选（暂停轮播）、拖拽排序与悬停删除，悬停/选定行呈现滑移玻璃透镜与 Google 四色流光效果。
@@ -107,14 +109,18 @@ StockPill/
 │   │   │   └── WatchlistItem.swift          # 自选股配置模型
 │   │   ├── Services/
 │   │   │   ├── QuoteService.swift           # 多源调度、分时过滤与休市降频
+│   │   │   ├── LogoService.swift            # 预置官方 Logo 加载、磁盘去重缓存与 108×108 自动拉取
 │   │   │   ├── LongbridgeOAuthManager.swift # 长桥 OAuth 2.0 (PKCE + 本地回环 + Keychain)
 │   │   │   ├── LongbridgeProvider.swift     # 长桥实时行情与美股夜盘数据源
 │   │   │   ├── EastMoneyProvider.swift      # 东方财富行情 & 搜索接口
 │   │   │   ├── TencentProvider.swift        # 腾讯行情备用源
 │   │   │   ├── YahooProvider.swift          # Yahoo Finance 美股盘前盘后与加密货币源
 │   │   │   └── HyperliquidProvider.swift    # Hyperliquid xyz 休市 7×24 永续数据源
+│   │   ├── Resources/
+│   │   │   └── StockLogos/                  # 预置高清官方 PNG Logo（11 枚）
 │   │   └── Views/
 │   │       ├── PillContainerView.swift      # 液态玻璃/灵动岛双态容器与悬停流光
+│   │       ├── TickerLogoRingView.swift     # 圆形官方 Logo、SPCX 矢量徽标与外圈发光蓄力圆弧
 │   │       ├── CompactTickerView.swift      # 紧凑单股轮播、垂直翻页与刘海左右翼布局
 │   │       ├── ExpandedWatchlistView.swift  # 展开态列表、回车快捷添加与拖拽排序
 │   │       └── SettingsView.swift           # 偏好设置与长桥网页授权入口
@@ -163,7 +169,7 @@ open "build/StockPill Liquid.app"
 - [x] **Phase 2：多市场行情引擎（A 股 / 美股盘前盘后与夜盘 / 休市降频）**
 - [x] **Phase 3：紧凑交互与自选股管理（垂直翻页、悬停暂停、回车搜索添加、拖拽排序）**
 - [x] **Phase 4：视觉打磨、长桥 OAuth 2.0 与低耗稳定性加固（液态玻璃、悬停流光、零缓存网络、休眠暂停、多屏归位、单实例保护）**
-- [x] **Phase 5：macOS 26 原生 Liquid Glass、实时背景明暗适配、Sparkline 走势线、果冻物理拖拽与深度功耗内存优化（锁屏暂停、低电量降频、速度惯性吸附）**
+- [x] **Phase 5：macOS 26 原生 Liquid Glass、实时背景明暗适配、Sparkline 走势线、果冻物理拖拽、公司圆形官方 Logo + 发光蓄力圆弧与深度功耗内存优化（锁屏暂停、低电量降频、速度惯性吸附）**
 
 ---
 

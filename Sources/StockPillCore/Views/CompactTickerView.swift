@@ -88,8 +88,8 @@ public struct CompactTickerView: View {
 
     /// 桌面胶囊 / 无刘海屏灵动岛的单行布局
     private func standardPillLayout(item: WatchlistItem, quote: StockQuote?, changePct: Double, priceColor: Color) -> some View {
-        HStack(spacing: 6) {
-            leftTickerLabel(item: item, quote: quote)
+        HStack(spacing: 5) {
+            leftTickerLabel(item: item, quote: quote, compactWing: false)
 
             if let quote {
                 extendedBadge(quote: quote)
@@ -102,23 +102,24 @@ public struct CompactTickerView: View {
                     .foregroundStyle(secondaryTextColor)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 8)
+        .padding(.trailing, 11)
         .animation(.easeInOut(duration: 0.2), value: quote?.displayPrice)
     }
 
-    /// 刘海屏顶部灵动岛：左翼显示标的简称，中间物理刘海留空，右翼显示现价与涨跌幅
+    /// 刘海屏顶部灵动岛：左翼显示 Logo+蓄力环与标的简称，中间物理刘海留空，右翼显示现价与涨跌幅
     private func notchWingLayout(item: WatchlistItem, quote: StockQuote?, changePct: Double, priceColor: Color) -> some View {
         HStack(spacing: 0) {
             // 左翼
-            HStack(spacing: 4) {
-                leftTickerLabel(item: item, quote: quote)
+            HStack(spacing: 3.5) {
+                leftTickerLabel(item: item, quote: quote, compactWing: true)
                 if let quote {
                     extendedBadge(quote: quote)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
+            .padding(.leading, 8)
+            .padding(.trailing, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // 物理刘海区（不放置任何文字，避免被刘海遮挡）
@@ -144,7 +145,17 @@ public struct CompactTickerView: View {
     }
 
     @ViewBuilder
-    private func leftTickerLabel(item: WatchlistItem, quote: StockQuote?) -> some View {
+    private func leftTickerLabel(item: WatchlistItem, quote: StockQuote?, compactWing: Bool) -> some View {
+        TickerLogoRingView(
+            appState: appState,
+            item: item,
+            quote: quote,
+            isDarkSurface: isDarkSurface,
+            ringDiameter: compactWing ? 18.0 : 19.5,
+            logoDiameter: compactWing ? 13.0 : 14.0,
+            lineWidth: compactWing ? 1.45 : 1.55
+        )
+
         if appState.pinnedSymbol == item.symbol {
             Image(systemName: "pin.fill")
                 .font(.system(size: 8.5, weight: .semibold))

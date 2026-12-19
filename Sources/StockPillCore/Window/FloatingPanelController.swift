@@ -12,7 +12,7 @@ final class StockPillPanel: NSPanel {
 /// 悬浮窗控制器：管理 NSPanel 全屏置顶、展开/收起尺寸过渡与拖拽吸附
 @MainActor
 public final class FloatingPanelController {
-    public static let compactPillContentSize = CGSize(width: 224, height: 34)
+    public static let compactPillContentSize = CGSize(width: 246, height: 34)
     public static let expandedContentSize = CGSize(width: 348, height: 388)
 
     private let appState: AppState

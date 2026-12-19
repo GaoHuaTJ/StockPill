@@ -399,7 +399,25 @@ public struct ExpandedWatchlistView: View {
         let quoteColor = quote != nil ? appState.color(for: changePct, isDarkSurface: isDarkSurface) : secondaryTextColor
         let focusUnit = UnitPoint(x: isHovered ? rowHoverX : 0.5, y: 0.5)
 
+        let isCurrentActive = appState.activeItem?.symbol == item.symbol
+        let activeGlowColor: Color? = {
+            guard isCurrentActive else { return nil }
+            if changePct > 0.0001 {
+                return Color(red: 0.22, green: 0.88, blue: 0.50)
+            } else if changePct < -0.0001 {
+                return Color(red: 1.0, green: 0.34, blue: 0.32)
+            }
+            return Color(red: 0.32, green: 0.82, blue: 0.98)
+        }()
+
         return HStack(spacing: 8) {
+            TickerLogoBadgeView(
+                item: item,
+                quoteName: quote?.name,
+                size: 19,
+                highlightRingColor: activeGlowColor
+            )
+
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 4) {
                     if isPinned {

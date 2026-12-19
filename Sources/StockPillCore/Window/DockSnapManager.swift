@@ -42,11 +42,11 @@ public final class DockSnapManager {
     public func compactIslandContentSize(for screen: NSScreen) -> CGSize {
         let notch = notchGeometry(for: screen)
         if notch.hasNotch {
-            // 左右翼各 110pt，足够舒适展示简称、现价与涨跌幅
-            let wingWidth: CGFloat = 110
+            // 左右翼各 124pt，为左侧圆形官方 Logo+蓄力圆弧、标的简称与右侧价格留出舒展空间
+            let wingWidth: CGFloat = 124
             return CGSize(width: notch.width + wingWidth * 2, height: max(34, notch.height))
         }
-        return CGSize(width: 244, height: 34)
+        return CGSize(width: 266, height: 34)
     }
 
     /// 计算灵动岛态在目标屏幕顶部居中的 Panel Frame（底部与左右留出光晕余量，顶部贴紧屏幕最上沿）

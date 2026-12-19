@@ -18,7 +18,9 @@ echo "Building ${APP_DISPLAY_NAME} (release)..."
 cd "${ROOT_DIR}"
 CLANG_MODULE_CACHE_PATH=/tmp/clang-cache SWIFT_MODULE_CACHE_PATH=/tmp/swift-cache swift build --disable-sandbox -c release
 
-BIN_PATH="$(CLANG_MODULE_CACHE_PATH=/tmp/clang-cache SWIFT_MODULE_CACHE_PATH=/tmp/swift-cache swift build --disable-sandbox -c release --show-bin-path)/${EXEC_NAME}"
+BIN_DIR="$(CLANG_MODULE_CACHE_PATH=/tmp/clang-cache SWIFT_MODULE_CACHE_PATH=/tmp/swift-cache swift build --disable-sandbox -c release --show-bin-path)"
+BIN_PATH="${BIN_DIR}/${EXEC_NAME}"
+RESOURCE_BUNDLE="${BIN_DIR}/StockPill_StockPillCore.bundle"
 if [[ ! -f "${BIN_PATH}" ]]; then
     echo "Error: Binary not found at ${BIN_PATH}" >&2
     exit 1
@@ -29,6 +31,10 @@ rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${BIN_PATH}" "${MACOS_DIR}/${EXEC_NAME}"
+
+if [[ -d "${RESOURCE_BUNDLE}" ]]; then
+    cp -R "${RESOURCE_BUNDLE}" "${RESOURCES_DIR}/"
+fi
 
 if [[ -f "${ICON_SRC}" ]]; then
     cp "${ICON_SRC}" "${RESOURCES_DIR}/AppIcon.icns"
